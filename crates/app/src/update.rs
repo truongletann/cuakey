@@ -4,7 +4,7 @@
 use ed25519_compact::{PublicKey, Signature};
 
 /// Repo phát hành trên GitHub.
-pub const REPO: &str = "truongletann/cuago";
+pub const REPO: &str = "truongletann/cuakey";
 
 /// Khóa công khai ed25519 của người phát hành (khóa bí mật giữ ngoài repo, xem
 /// `cua-release keygen`). Chỉ bản `cua.exe` có chữ ký khớp khóa này mới được cài.
@@ -68,8 +68,8 @@ mod tests {
 
     #[test]
     fn doc_tag_tu_location() {
-        let loc = "https://github.com/truongletann/cuago/releases/tag/v0.1.4";
-        assert_eq!(tag_from_location(loc), Some("v0.1.4"));
+        let loc = "https://github.com/truongletann/cuakey/releases/tag/v0.2.0";
+        assert_eq!(tag_from_location(loc), Some("v0.2.0"));
         assert_eq!(tag_from_location("https://github.com/x/y/releases"), None);
         assert_eq!(
             tag_from_location("https://github.com/x/y/releases/tag/rac"),

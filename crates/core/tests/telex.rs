@@ -51,8 +51,9 @@ fn dau_mu_mong() {
         ("ow", "ơ"),
         ("uw", "ư"),
         ("dd", "đ"),
-        ("w", "ư"),
-        ("tw", "tư"),
+        ("w", "w"),
+        ("tw", "tw"),
+        ("tuw", "tư"),
     ]);
 }
 
@@ -76,11 +77,11 @@ fn tu_thong_dung() {
         ("vieetj", "việt"),
         ("tieengs", "tiếng"),
         ("tieesng", "tiếng"),
-        ("luuw", "lưu"),
-        ("huouw", "hươu"),
-        ("nguoiwf", "người"),
+        ("luwu", "lưu"),
+        ("huowu", "hươu"),
+        ("nguowif", "người"),
         ("nguwowif", "người"),
-        ("muaw", "mưa"),
+        ("muwa", "mưa"),
         ("hoawcj", "hoặc"),
         ("toans", "toán"),
         ("gias", "giá"),
@@ -114,7 +115,9 @@ fn go_dup_huy_dau() {
         ("aaa", "aa"),
         ("ddd", "dd"),
         ("uww", "uw"),
-        ("ww", "w"),
+        ("aww", "aw"),
+        ("oww", "ow"),
+        ("uoww", "uow"),
         ("thiss", "this"),
     ]);
 }
@@ -126,7 +129,7 @@ fn chu_hoa() {
         ("VIEEJT", "VIỆT"),
         ("DDi", "Đi"),
         ("Ddi", "Đi"),
-        ("NGUOIWF", "NGƯỜI"),
+        ("NGUOWIF", "NGƯỜI"),
     ]);
 }
 
@@ -166,8 +169,8 @@ fn tu_tieng_anh_ngan() {
     ]);
     // Viết hoa vẫn khôi phục.
     check(&[("If ", "If ")]);
-    // Chưa hết từ thì vẫn hiện chữ Việt.
-    check(&[("is", "í")]);
+    // P3: "is" có PreferRaw nên giữ "is" ngay trước Space (không nháy "í").
+    check(&[("is", "is")]);
 }
 
 #[test]
@@ -178,7 +181,7 @@ fn gioi_han_da_biet() {
 
 #[test]
 fn keo_dai_chu() {
-    check(&[("troiwfiii", "trờiiii"), ("ddaayyy", "đâyyy")]);
+    check(&[("trowifiii", "trờiiii"), ("ddaayyy", "đâyyy")]);
 }
 
 #[test]
@@ -263,14 +266,16 @@ fn action_ghi_ro_chu_bi_xoa() {
     let a = e.press('j');
     assert_eq!((a.removed.as_str(), a.insert.as_str()), ("êt", "ệt"));
     assert_eq!(a.delete, a.removed.chars().count());
-    // Khôi phục tiếng Anh khi gõ Space.
+    // Khôi phục cấu trúc khi gõ Space (ví dụ "keep" -> "kêp" không hợp lệ, trả về "keep").
+    // ("is" ở P3 đã giữ "is" ngay trong từ nên không còn xóa "í" ở Space.)
     let mut e = Engine::new();
-    e.press('i');
-    e.press('s');
+    for c in "keep".chars() {
+        e.press(c);
+    }
     let a = e.press(' ');
     assert_eq!(
         (a.removed.as_str(), a.insert.as_str(), a.pass),
-        ("í", "is", true)
+        ("êp", "eep", true)
     );
 }
 
@@ -303,19 +308,26 @@ fn a_mu_a_trang_dung_rieng() {
 }
 
 #[test]
-fn mu_tu_do_khong_dung_tieng_anh() {
-    // Mũ gõ sau chỉ khi đã có phụ âm cuối và chưa có dấu thanh: data, here, code giữ nguyên.
+fn khong_dung_mu_va_w_muon() {
+    // Dấu mũ và w chỉ áp dụng khi gõ liền ngay sau nguyên âm.
     check(&[
         ("data ", "data "),
         ("here ", "here "),
         ("there ", "there "),
         ("code ", "code "),
-        ("khongo ", "không "),
+        ("khongo ", "khongo "),
+        ("vietej ", "vietej "),
+        ("vietje ", "vietje "),
+        ("toio ", "toio "),
+        ("luuw ", "luuw "),
+        ("huouw ", "huouw "),
+        ("nguoiwf ", "nguoiwf "),
+        ("quow ", "quơ "),
     ]);
 }
 
 #[test]
 fn keo_dai_sau_phim_dau() {
     // Lặp nguyên âm ngay sau phím dấu: từ 2 chữ thừa trở lên là kéo dài chữ.
-    check(&[("troiwfii ", "trờiii "), ("troiwfiii ", "trờiiii ")]);
+    check(&[("trowifii ", "trờiii "), ("trowifiii ", "trờiiii ")]);
 }

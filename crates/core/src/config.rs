@@ -11,11 +11,23 @@
 
 use std::collections::HashMap;
 
-#[derive(Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub macros: HashMap<String, String>,
     /// Tên file thực thi → true nếu mặc định tiếng Việt.
     pub apps: HashMap<String, bool>,
+    /// Bật/tắt đọc và ghi hồ sơ cá nhân (`learn.tsv` + `ToneProfile`). Mặc định `true`.
+    pub learning: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            macros: HashMap::new(),
+            apps: HashMap::new(),
+            learning: true,
+        }
+    }
 }
 
 /// Đọc một chuỗi trong ngoặc kép bắt đầu từ `s` (đã bỏ dấu `"` mở). Trả về (chuỗi, phần còn lại).
@@ -98,7 +110,7 @@ impl Config {
             }
             if let Some(name) = s.strip_prefix('[') {
                 section = name.split(']').next().unwrap_or("").trim();
-                if !matches!(section, "macros" | "apps") {
+                if !matches!(section, "macros" | "apps" | "learning") {
                     return Err(err("mục không hỗ trợ"));
                 }
                 continue;
@@ -116,7 +128,17 @@ impl Config {
                     };
                     cfg.apps.insert(k, mode);
                 }
-                _ => return Err(err("khóa nằm ngoài mục [macros]/[apps]")),
+                "learning" => {
+                    if k != "enabled" {
+                        return Err(err("khóa không hỗ trợ trong [learning]"));
+                    }
+                    cfg.learning = match v.as_str() {
+                        "true" | "1" | "on" => true,
+                        "false" | "0" | "off" => false,
+                        _ => return Err(err("giá trị phải là \"true\" hoặc \"false\"")),
+                    };
+                }
+                _ => return Err(err("khóa nằm ngoài mục [macros]/[apps]/[learning]")),
             }
         }
         Ok(cfg)

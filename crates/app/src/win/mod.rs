@@ -11,7 +11,7 @@ mod user_path;
 use std::cell::RefCell;
 use std::ptr::null_mut;
 
-use cua_core::{Action, Engine};
+use cua_core::{Action, BoundaryKind, Engine};
 use windows_sys::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM,
 };
@@ -33,7 +33,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use crate::apps::AppModes;
 use crate::keys::{self, Kind, Mods, ToggleDetector, vk};
 use inject::{MAGIC, Original};
-use tray::{CMD_QUIT, CMD_TOGGLE, CMD_UNINSTALL, CMD_UPDATE, Tray, WM_SAVE_APPS, WM_TRAY};
+use tray::{
+    CMD_OPEN_CONFIG, CMD_QUIT, CMD_TOGGLE, CMD_UNINSTALL, CMD_UPDATE, Tray, WM_SAVE_APPS,
+    WM_SAVE_LEARN, WM_TRAY,
+};
 
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
@@ -53,13 +56,25 @@ struct State {
     apps: AppModes,
     app: String,
     last_window: HWND,
+    /// Tăng mỗi khi có reset, click chuột, đổi cửa sổ, phím ngoài hoặc lỗi injection.
+    generation: u64,
+    /// Định danh `(foreground_hwnd, generation)` tại thời điểm chốt Space cho Esc sau Space.
+    post_space_meta: Option<(HWND, u64)>,
+    /// Đang giữ phím Esc đã bị cua tiêu thụ: chặn auto-repeat cho tới khi key-up.
+    esc_swallowed: bool,
     debug: bool,
 }
 
 impl State {
+    fn invalidate(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.post_space_meta = None;
+        self.engine.reset();
+    }
+
     fn set_mode(&mut self, vietnamese: bool) {
         self.vietnamese = vietnamese;
-        self.engine.reset();
+        self.invalidate();
         if self.apps.remember(&self.app, vietnamese) {
             // Ghi file ngoài hook (hook phải trả về thật nhanh).
             if let Some(t) = TRAY.with(|t| *t.borrow()) {
@@ -85,7 +100,7 @@ impl State {
             return None;
         }
         self.last_window = hwnd;
-        self.engine.reset();
+        self.invalidate();
         let app = foreground::exe_name(hwnd).unwrap_or_default();
         if app == self.app {
             return None;
@@ -131,9 +146,15 @@ fn current_mods() -> Mods {
     }
 }
 
-/// Ký tự mà phím kết thúc từ tạo ra theo layout bàn phím của app đang focus
-/// (vd. Shift+2 → '@'), để khớp macro. Không đọc được thì coi là khoảng trắng.
-fn boundary_char(kb: &KBDLLHOOKSTRUCT, m: Mods) -> char {
+/// Ký tự và loại ranh giới mà phím kết thúc từ tạo ra theo layout bàn phím của app đang focus
+/// (vd. Shift+2 → '@'). Không đọc được thì trả về `BoundaryKind::Unknown` (không giả Space vật lý).
+fn boundary_char_and_kind(kb: &KBDLLHOOKSTRUCT, m: Mods) -> (char, BoundaryKind) {
+    match kb.vkCode {
+        vk::SPACE => return (' ', BoundaryKind::PhysicalSpace),
+        vk::RETURN => return ('\n', BoundaryKind::OtherWhitespace),
+        vk::TAB => return ('\t', BoundaryKind::OtherWhitespace),
+        _ => {}
+    }
     let mut state = [0u8; 256];
     if m.shift {
         state[vk::SHIFT as usize] = 0x80;
@@ -156,19 +177,30 @@ fn boundary_char(kb: &KBDLLHOOKSTRUCT, m: Mods) -> char {
             GetKeyboardLayout(thread),
         )
     };
-    if n == 1 {
-        char::from_u32(buf[0] as u32)
-            .filter(|c| !c.is_ascii_alphabetic())
-            .unwrap_or(' ')
+    if n == 1
+        && let Some(c) = char::from_u32(buf[0] as u32).filter(|c| !c.is_ascii_alphabetic())
+    {
+        let kind = if c.is_whitespace() {
+            BoundaryKind::OtherWhitespace
+        } else {
+            BoundaryKind::Punctuation
+        };
+        (c, kind)
     } else {
-        ' '
+        (' ', BoundaryKind::Unknown)
     }
 }
 
 /// Kết quả xử lý 1 phím; việc gọi API (SendInput, icon khay) làm sau khi nhả `RefCell`.
 struct Outcome {
     replace: Option<Action>,
+    /// Yêu cầu Esc sau Space chỉ chạy trên `VerifiedRange` (không fallback SendInput).
+    post_space: Option<(String, String)>,
+    /// Nuốt phím không gửi thêm gì (vd. auto-repeat của Esc đã xử lý).
+    swallow: bool,
     tray: Option<bool>,
+    /// Hồ sơ học có thay đổi cần ghi ra `learn.tsv` ngoài hook.
+    save_learn: bool,
     /// App đang focus cần sửa chữ qua message trực tiếp (Notepad Windows 11).
     edit_channel: bool,
     /// App có ô gợi ý autocomplete (trình duyệt, Excel): gõ ký tự giả trước khi xóa.
@@ -190,29 +222,87 @@ fn handle(st: &mut State, kb: &KBDLLHOOKSTRUCT, down: bool) -> Outcome {
     }
     let pass = Outcome {
         replace: None,
+        post_space: None,
+        swallow: false,
         tray,
+        save_learn: false,
         edit_channel: needs_edit_channel(&st.app),
         breaker: crate::apps::needs_autocomplete_breaker(&st.app),
         debug: st.debug,
     };
-    if !down || !st.vietnamese {
+    if !down {
+        if kb.vkCode == vk::ESCAPE && st.esc_swallowed {
+            st.esc_swallowed = false;
+            return Outcome {
+                swallow: true,
+                ..pass
+            };
+        }
+        return pass;
+    }
+    if !st.vietnamese {
         return pass;
     }
 
     let mods = current_mods();
     let kind = keys::classify(kb.vkCode, mods);
+    st.engine.set_caps_lock(mods.caps);
     let before = st.engine.current().to_string();
     let action = match kind {
-        Kind::Letter(c) => st.engine.press(c),
-        Kind::Boundary => st.engine.press(boundary_char(kb, mods)),
-        Kind::Backspace => st.engine.backspace(),
-        Kind::Escape => st.engine.escape(),
+        Kind::Letter(c) => {
+            st.post_space_meta = None;
+            st.engine.press(c)
+        }
+        Kind::Boundary => {
+            let (ch, bk) = boundary_char_and_kind(kb, mods);
+            let a = st.engine.press_with_boundary(ch, bk);
+            if bk == BoundaryKind::PhysicalSpace && st.engine.peek_post_space_flip().is_some() {
+                st.post_space_meta = Some((st.last_window, st.generation));
+            } else {
+                st.post_space_meta = None;
+            }
+            a
+        }
+        Kind::Backspace => {
+            st.post_space_meta = None;
+            st.engine.backspace()
+        }
+        Kind::Escape => {
+            if st.esc_swallowed {
+                return Outcome {
+                    swallow: true,
+                    ..pass
+                };
+            }
+            // Esc sau Space: CHỈ mở trên VerifiedRange (`edit_channel`), cùng HWND & generation.
+            // Generic SendInput mặc định tắt hoàn toàn (cho Esc đi tới app).
+            if st.engine.current().is_empty() {
+                if pass.edit_channel
+                    && st.post_space_meta == Some((st.last_window, st.generation))
+                    && let Some(pair) = st.engine.peek_post_space_flip()
+                {
+                    return Outcome {
+                        post_space: Some(pair),
+                        ..pass
+                    };
+                }
+                st.post_space_meta = None;
+                st.engine.discard_post_space();
+                return pass;
+            }
+            let a = st.engine.escape();
+            if !a.pass {
+                st.esc_swallowed = true;
+            }
+            a
+        }
         Kind::Reset => {
-            st.engine.reset();
+            st.invalidate();
             return pass;
         }
         Kind::Ignore => return pass,
     };
+    let save_learn = !test_mode() && st.engine.take_learning_dirty();
     if st.debug {
         println!(
             "{kind:?}  {before:?} -> {:?}  | xóa {} gõ {:?} {}",
@@ -227,10 +317,11 @@ fn handle(st: &mut State, kb: &KBDLLHOOKSTRUCT, down: bool) -> Outcome {
         );
     }
     if action.pass && action.delete == 0 && action.insert.is_empty() {
-        pass
+        Outcome { save_learn, ..pass }
     } else {
         Outcome {
             replace: Some(action),
+            save_learn,
             ..pass
         }
     }
@@ -247,6 +338,17 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
         let ours = kb.dwExtraInfo == MAGIC;
         let injected = kb.flags & LLKHF_INJECTED != 0 && !test_mode();
 
+        // Phím giả lập từ ứng dụng bên ngoài: hủy bộ đệm & ngữ cảnh vì không còn đồng bộ.
+        if down && injected && !ours {
+            STATE.with(|s| {
+                if let Ok(mut s) = s.try_borrow_mut()
+                    && let Some(st) = s.as_mut()
+                {
+                    st.invalidate();
+                }
+            });
+        }
+
         if (down || up) && !ours && !injected {
             let outcome = STATE.with(|s| match s.try_borrow_mut() {
                 Ok(mut s) => s.as_mut().map(|st| handle(st, kb, down)),
@@ -255,6 +357,69 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
             if let Some(o) = outcome {
                 if let Some(v) = o.tray {
                     update_tray(v);
+                }
+                if o.save_learn
+                    && let Some(t) = TRAY.with(|t| *t.borrow())
+                {
+                    // SAFETY: gửi message không đồng bộ tới cửa sổ khay của chính tiến trình.
+                    unsafe { PostMessageW(t.hwnd, WM_SAVE_LEARN, 0, 0) };
+                }
+                if o.swallow {
+                    return 1;
+                }
+                if let Some((expected, replacement)) = o.post_space {
+                    let deadline = std::time::Instant::now() + edit_channel::BUDGET;
+                    let res = match edit_channel::focused_edit(deadline) {
+                        Some(t) => t.replace_verified(&expected, &replacement, deadline),
+                        None => edit_channel::RewriteResult::Rejected,
+                    };
+                    match res {
+                        edit_channel::RewriteResult::Applied => {
+                            let save = STATE.with(|s| {
+                                if let Ok(mut s) = s.try_borrow_mut()
+                                    && let Some(st) = s.as_mut()
+                                {
+                                    st.engine.apply_post_space_flip();
+                                    st.esc_swallowed = true;
+                                    return !test_mode() && st.engine.take_learning_dirty();
+                                }
+                                false
+                            });
+                            if save && let Some(t) = TRAY.with(|t| *t.borrow()) {
+                                // SAFETY: gửi message không đồng bộ tới cửa sổ khay của chính tiến trình.
+                                unsafe { PostMessageW(t.hwnd, WM_SAVE_LEARN, 0, 0) };
+                            }
+                            if o.debug {
+                                println!(
+                                    "Esc sau Space (VerifiedRange)  {expected:?} -> {replacement:?}"
+                                );
+                            }
+                            return 1;
+                        }
+                        edit_channel::RewriteResult::Rejected => {
+                            // Không sửa gì trên màn hình: bỏ quyền Esc sau Space và cho Esc đi tới app.
+                            STATE.with(|s| {
+                                if let Ok(mut s) = s.try_borrow_mut()
+                                    && let Some(st) = s.as_mut()
+                                {
+                                    st.post_space_meta = None;
+                                    st.engine.discard_post_space();
+                                }
+                            });
+                        }
+                        edit_channel::RewriteResult::Unknown => {
+                            // Trạng thái không rõ sau EM_SETSEL: nuốt Esc, reset, không retry, không học.
+                            STATE.with(|s| {
+                                if let Ok(mut s) = s.try_borrow_mut()
+                                    && let Some(st) = s.as_mut()
+                                {
+                                    st.invalidate();
+                                    st.esc_swallowed = true;
+                                }
+                            });
+                            return 1;
+                        }
+                    }
                 }
                 if let Some(action) = o.replace {
                     let original = action.pass.then_some(Original {
@@ -267,12 +432,19 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
                     let via_message = o.edit_channel
                         && edit_channel::focused_edit(deadline)
                             .is_some_and(|t| t.replace(&action.removed, &action.insert, deadline));
-                    if via_message {
-                        if let Some(orig) = &original {
-                            inject::send_original(orig);
-                        }
+                    let sent_ok = if via_message {
+                        original.as_ref().is_none_or(inject::send_original)
                     } else {
-                        inject::send(&action, original.as_ref(), o.breaker);
+                        inject::send(&action, original.as_ref(), o.breaker)
+                    };
+                    if !sent_ok {
+                        STATE.with(|s| {
+                            if let Ok(mut s) = s.try_borrow_mut()
+                                && let Some(st) = s.as_mut()
+                            {
+                                st.invalidate();
+                            }
+                        });
                     }
                     if o.debug && o.edit_channel {
                         let how = if via_message {
@@ -303,7 +475,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
                 if st.debug && !st.engine.current().is_empty() {
                     println!("Click  → xóa bộ đệm");
                 }
-                st.engine.reset();
+                st.invalidate();
                 st.toggle.cancel();
             }
         });
@@ -365,6 +537,10 @@ unsafe extern "system" fn window_proc(
         save_apps();
         return 0;
     }
+    if msg == WM_SAVE_LEARN {
+        save_learning();
+        return 0;
+    }
     if msg == WM_TRAY {
         match lparam as u32 {
             WM_LBUTTONUP => toggle_from_tray(),
@@ -373,6 +549,11 @@ unsafe extern "system" fn window_proc(
                 if let Some(t) = tray {
                     match t.menu(vietnamese(), setup::is_installed_copy()) {
                         CMD_TOGGLE => toggle_from_tray(),
+                        CMD_OPEN_CONFIG => {
+                            if let Err(e) = open_config_dir() {
+                                setup::message(&format!("Không mở được thư mục cấu hình: {e}"), true);
+                            }
+                        }
                         // SAFETY: kết thúc vòng lặp message của luồng hiện tại.
                         CMD_QUIT => unsafe { PostQuitMessage(0) },
                         CMD_UPDATE => {
@@ -431,6 +612,65 @@ pub fn apps_file() -> Result<std::path::PathBuf, String> {
     Ok(setup::config_dir()?.join("apps.toml"))
 }
 
+/// Đường dẫn file lưu hồ sơ học cá nhân (`learn.tsv`).
+pub fn learn_file() -> Result<std::path::PathBuf, String> {
+    Ok(setup::config_dir()?.join("learn.tsv"))
+}
+
+/// Mở thư mục cấu hình `%APPDATA%\cua\` trong File Explorer (tạo sẵn nếu chưa có).
+pub fn open_config_dir() -> Result<(), String> {
+    let dir = setup::config_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::process::Command::new("explorer.exe")
+        .arg(&dir)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Ngày hiện tại dạng `YYYY-MM-DD` (UTC, không cần thêm crate ngoài).
+fn today_ymd() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let z = (secs / 86_400) as i64 + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = y + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+fn save_learning() {
+    if test_mode() {
+        return;
+    }
+    let Some(text) = STATE.with(|s| {
+        s.borrow()
+            .as_ref()
+            .and_then(|st| st.engine.export_learning_tsv())
+    }) else {
+        return;
+    };
+    let result = learn_file().and_then(|path| {
+        let dir = path.parent().ok_or("đường dẫn lạ")?;
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let tmp = dir.join("learn.tsv.tmp");
+        std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+        // Trên Windows rename đè file đang có có thể lỗi nếu file đích tồn tại; xóa rồi đổi tên.
+        let _ = std::fs::remove_file(&path);
+        std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    });
+    if let Err(e) = result {
+        eprintln!("không lưu được hồ sơ học: {e}");
+    }
+}
+
 fn save_apps() {
     if test_mode() {
         return;
@@ -477,6 +717,16 @@ pub fn run(
     TRAY.with(|t| *t.borrow_mut() = tray);
     let mut engine = Engine::new();
     engine.set_macros(config.macros);
+    engine.set_learning_enabled(config.learning);
+    let today = today_ymd();
+    engine.set_today_ymd(&today);
+    if config.learning
+        && !test_mode()
+        && let Ok(path) = learn_file()
+        && let Ok(text) = std::fs::read_to_string(&path)
+    {
+        engine.load_learning_tsv(&text, &today);
+    }
     STATE.with(|s| {
         *s.borrow_mut() = Some(State {
             engine,
@@ -489,6 +739,9 @@ pub fn run(
             },
             app: String::new(),
             last_window: null_mut(),
+            generation: 0,
+            post_space_meta: None,
+            esc_swallowed: false,
             debug,
         })
     });
@@ -535,6 +788,16 @@ pub fn run(
         unsafe {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
+        }
+    }
+    if !test_mode() {
+        let dirty = STATE.with(|s| {
+            s.borrow_mut()
+                .as_mut()
+                .is_some_and(|st| st.engine.take_learning_dirty())
+        });
+        if dirty {
+            save_learning();
         }
     }
     if let Some(t) = tray {

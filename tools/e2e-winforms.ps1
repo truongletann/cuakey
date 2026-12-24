@@ -31,7 +31,7 @@ $c = New-Object "System.Windows.Forms.$Ctl"; $c.Dock = 'Fill'; $f.Controls.Add($
 $null = $f.Show(); $null = $f.Activate(); $null = $c.Focus()
 for ($i = 0; $i -lt 10; $i++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 30 }
 [Kb]::CtrlShift(); for ($i = 0; $i -lt 5; $i++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 30 }
-foreach ($case in @("xin if ", "xin is ", "vieetj nam ", "text ", "hoaf binhf ")) {
+foreach ($case in @("xin if ", "xin is ", "vieetj nam ", "text ", "hoaf binhf ", "cais bug as ", "cast as int ", "hafm cos ", "create user ")) {
   $c.Text = ""; [System.Windows.Forms.Application]::DoEvents()
   Type-Keys $case
   for ($i = 0; $i -lt 10; $i++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 30 }

@@ -123,11 +123,12 @@ fn tu_tieng_anh_ra_chu_viet_vo_nghia() {
         ("how ", "how "),
         ("soon ", "soon "),
     ]);
-    // Trùng chữ Việt thật → giữ chữ Việt.
+    // P2: rust/list/host có prior +1 (mặc định EN khi đứng riêng; vẫn ra chữ Việt khi có ngữ cảnh
+    // như "mua 1 lít", "chim hót", hoặc gõ "ruts"/"lits"); "this" prior 0 vẫn giữ "thí".
     check(&[
-        ("rust ", "rút "),
-        ("list ", "lít "),
-        ("host ", "hót "),
+        ("rust ", "rust "),
+        ("list ", "list "),
+        ("host ", "host "),
         ("this ", "thí "),
     ]);
 }
@@ -137,7 +138,7 @@ fn backspace_giu_dung_trang_thai() {
     check(&[
         ("dduwowngf<<cj", "được"),
         ("thuwowngf<<cs", "thước"),
-        ("nguoiwf<s", "ngướ"),
+        ("nguowif<s", "ngướ"),
         ("vieet<s ", "viees "),
     ]);
 }
@@ -204,7 +205,7 @@ fn hoi_quy_v014() {
     // Hủy dấu rồi gõ tiếp mà ra chữ Việt hợp lệ thì giữ chữ Việt.
     check(&[("xooong ", "xoong "), ("booong ", "boong ")]);
     // Kéo dài chữ vẫn chạy.
-    check(&[("troiwfiii ", "trờiiii "), ("ddaayyy ", "đâyyy ")]);
+    check(&[("trowifiii ", "trờiiii "), ("ddaayyy ", "đâyyy ")]);
 }
 
 #[test]
@@ -234,8 +235,8 @@ fn go_dup_huy_dau_giua_tu() {
         ("resst ", "rest "),
         ("Tesst ", "Test "),
     ]);
-    // Bấm Esc cũng ra đúng phím gốc.
-    check(&[("test~ ", "test ")]);
+    // Bấm Esc lật hai chiều: "this" (mặc định "thí") -> "this"; "test" (mặc định "test") -> "tét".
+    check(&[("this~ ", "this "), ("test~ ", "tét ")]);
     // Chữ đôi tiếng Anh (sau chữ đôi là nguyên âm, l, s…) vẫn trả về đúng.
     check(&[
         ("error ", "error "),
@@ -259,7 +260,8 @@ fn mot_luat_go_dup_phim_dau() {
         ("sesssion ", "session "),
         ("lisst ", "list "),
         ("russt ", "rust "),
-        ("test~ ", "test "),
+        ("this~ ", "this "),
+        ("test~ ", "tét "),
     ]);
     // Gõ bình thường vẫn tự nhận tiếng Anh.
     check(&[
@@ -268,7 +270,7 @@ fn mot_luat_go_dup_phim_dau() {
         ("buffer ", "buffer "),
     ]);
     // Nguyên âm lặp là kéo dài chữ, không theo luật này.
-    check(&[("nhaaaa ", "nhaaaa "), ("troiwfiii ", "trờiiii ")]);
+    check(&[("nhaaaa ", "nhaaaa "), ("trowifiii ", "trờiiii ")]);
 }
 
 #[test]
@@ -298,7 +300,7 @@ fn deep_qa_v018_loi_core() {
         ("cuar ", "của "),
         ("quaans ", "quấn "),
         ("cuoocj ", "cuộc "),
-        ("troiwfiii ", "trờiiii "),
+        ("trowifiii ", "trờiiii "),
     ]);
 }
 
@@ -360,56 +362,40 @@ fn cu_phap_code_mo_rong() {
 }
 
 #[test]
-fn go_tu_do_mu_d_uo() {
+fn go_dau_phu_lien_tay() {
     check(&[
-        // Dấu mũ gõ sau phụ âm cuối.
-        ("vietej ", "việt "),
-        ("khongo ", "không "),
-        ("tene ", "tên "),
-        ("VIETEJ ", "VIỆT "),
+        // Dấu mũ / d / w phải gõ liền; gõ muộn hoặc ưo tự động không áp dụng.
+        ("vieetj ", "việt "),
+        ("Vieejt ", "Việt "),
+        ("khoong ", "không "),
+        ("tooi ", "tôi "),
+        ("tooif ", "tồi "),
         ("caanf ", "cần "),
-        ("canaf ", "cần "),
-        ("tienge ", "tiêng "),
-        ("tienges ", "tiếng "),
-        // d gõ sau.
-        ("dangwd ", "đăng "),
-        ("dangwfd ", "đằng "),
-        ("duwowngd ", "đương "),
-        ("dongd ", "đong "),
-        // ưo luôn là ươ khi có chữ theo sau.
-        ("nguwoif ", "người "),
-        ("dduwongf ", "đường "),
-        // mọe.
+        ("ddang ", "đang "),
+        ("nguowif ", "người "),
+        ("dduowcj ", "được "),
+        ("muowjt ", "mượt "),
+        ("thuowr ", "thuở "),
+        ("huowu ", "hươu "),
+        ("quow ", "quơ "),
         ("moej ", "mọe "),
-        // Mũ gõ sau, vần không có phụ âm cuối: ôi, âu, ây, êu, uôi.
-        ("toio ", "tôi "),
-        ("toiof ", "tồi "),
-        ("TOIO ", "TÔI "),
-        ("hoio ", "hôi "),
-        ("daua ", "dâu "),
-        ("keue ", "kêu "),
-        ("cuoio ", "cuôi "),
-        // Dấu hỏi sau mũ gõ sau (lỗi cũ: "r" sau mũ bị coi là tiếng Anh).
-        ("khongor ", "khổng "),
-        ("tienger ", "tiểng "),
-        ("oior ", "ổi "),
-        ("daydar ", "đẩy "),
-        // qu + mũ gõ sau.
-        ("quaya ", "quây "),
-        ("quayaj ", "quậy "),
-        ("quoio ", "quôi "),
-        // d gõ sau, vần mở 2 nguyên âm hoặc có w.
-        ("daod ", "đao "),
-        ("doidj ", "đọi "),
-        ("diadj ", "địa "),
-        ("dowd ", "đơ "),
-        // Dấu thanh trước dấu mũ gõ sau (vần có phụ âm cuối hoặc 2 nguyên âm).
-        ("vietje ", "việt "),
-        ("tiengse ", "tiếng "),
-        ("khongfo ", "khồng "),
-        ("toifo ", "tồi "),
-        ("dauja ", "dậu "),
-        ("VIETJE ", "VIỆT "),
+        // Không kích hoạt kiểu gõ muộn / w đứng riêng / ưo tự động.
+        ("vietej ", "vietej "),
+        ("vietje ", "vietje "),
+        ("khongo ", "khongo "),
+        ("toio ", "toio "),
+        ("toifo ", "toifo "),
+        ("dangd ", "dangd "),
+        ("dongd ", "dongd "),
+        ("daod ", "daod "),
+        ("dowd ", "dowd "),
+        ("nguwoif ", "nguwoif "),
+        ("dduwongf ", "dduwongf "),
+        ("luuw ", "luuw "),
+        ("huouw ", "huouw "),
+        ("nguoiwf ", "nguoiwf "),
+        ("w ", "w "),
+        ("tw ", "tw "),
     ]);
 }
 

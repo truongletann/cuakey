@@ -13,11 +13,13 @@ mod win;
 use std::process::ExitCode;
 
 const HELP: &str = "\
-cua — bộ gõ Telex cho lập trình viên
+CuaKey (`cua`) — bộ gõ Telex song ngữ Việt–Anh cho lập trình viên
 
 Cách dùng:
   cua                    chạy bộ gõ (icon V/E ở khay hệ thống)
   cua --debug            chạy và in phím bắt được, bộ đệm, số Backspace gửi đi
+  cua learn              xem hồ sơ học cá nhân (%APPDATA%\\cua\\learn.tsv)
+  cua learn --clear      xóa sạch hồ sơ học cá nhân
   cua install            đăng ký chạy cùng Windows (hỏi quyền Admin 1 lần)
   cua uninstall          gỡ khởi động cùng Windows, dừng cua
   cua uninstall --all    như trên + xóa cấu hình và chính file cua.exe
@@ -52,6 +54,9 @@ enum Cmd {
         check: bool,
         notify: bool,
     },
+    Learn {
+        clear: bool,
+    },
     Help,
     Version,
 }
@@ -60,7 +65,7 @@ fn parse() -> Result<Cmd, lexopt::Error> {
     use lexopt::prelude::*;
     let mut p = lexopt::Parser::from_env();
     let (mut sub, mut debug, mut all, mut any) = (None, false, false, false);
-    let mut check = false;
+    let (mut check, mut clear) = (false, false);
     let (mut help, mut version) = (false, false);
     let mut setup = Setup::default();
     while let Some(arg) = p.next()? {
@@ -71,6 +76,8 @@ fn parse() -> Result<Cmd, lexopt::Error> {
             Long("notify") => setup.notify = true,
             Long("parent") => setup.parent.push(p.value()?.parse()?),
             Long("check") => check = true,
+            Long("list") => {}
+            Long("clear") => clear = true,
             Long("help") | Short('h') => help = true,
             Long("version") | Short('V') => version = true,
             Value(v) if sub.is_none() => {
@@ -78,6 +85,7 @@ fn parse() -> Result<Cmd, lexopt::Error> {
                     Some("install") => "install",
                     Some("uninstall") => "uninstall",
                     Some("update") => "update",
+                    Some("learn") => "learn",
                     _ => return Err(Value(v).unexpected()),
                 })
             }
@@ -89,6 +97,7 @@ fn parse() -> Result<Cmd, lexopt::Error> {
         (_, true, _) => Cmd::Version,
         (_, _, Some("install")) => Cmd::Install(setup),
         (_, _, Some("uninstall")) => Cmd::Uninstall { all, setup },
+        (_, _, Some("learn")) => Cmd::Learn { clear },
         (_, _, Some(_)) => Cmd::Update {
             check,
             notify: setup.notify,
@@ -136,6 +145,7 @@ fn main() -> ExitCode {
         Cmd::Install(setup) => install(setup),
         Cmd::Uninstall { all, setup } => uninstall(all, setup),
         Cmd::Update { check, notify } => update(check, notify),
+        Cmd::Learn { clear } => learn(clear),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -207,6 +217,37 @@ fn uninstall(all: bool, s: Setup) -> Result<(), String> {
 #[cfg(windows)]
 fn update(check: bool, notify: bool) -> Result<(), String> {
     win::setup::update(check, notify)
+}
+
+#[cfg(windows)]
+fn learn(clear: bool) -> Result<(), String> {
+    let path = win::learn_file()?;
+    if clear {
+        match std::fs::remove_file(&path) {
+            Ok(()) => println!("Đã xóa hồ sơ học: {}", path.display()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                println!("Chưa có hồ sơ học ({})", path.display());
+            }
+            Err(e) => return Err(format!("không xóa được {}: {e}", path.display())),
+        }
+        return Ok(());
+    }
+    match std::fs::read_to_string(&path) {
+        Ok(text) => {
+            println!("Hồ sơ học ({}):\n{text}", path.display());
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            println!("Chưa có hồ sơ học ({}).", path.display());
+            Ok(())
+        }
+        Err(e) => Err(format!("không đọc được {}: {e}", path.display())),
+    }
+}
+
+#[cfg(not(windows))]
+fn learn(_clear: bool) -> Result<(), String> {
+    Err("cua v1 chỉ hỗ trợ Windows".into())
 }
 
 #[cfg(not(windows))]

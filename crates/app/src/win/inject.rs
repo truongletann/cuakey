@@ -53,15 +53,14 @@ pub struct Original {
 /// đúng 5/5. Chỉ áp dụng khi vừa xóa vừa gõ, phím thường không bị chậm.
 const DELETE_SETTLE: std::time::Duration = std::time::Duration::from_millis(2);
 
-fn submit(buf: &[INPUT]) {
+fn submit(buf: &[INPUT]) -> bool {
     if buf.is_empty() {
-        return;
+        return true;
     }
     // SAFETY: `buf` là mảng INPUT hợp lệ, độ dài và kích thước phần tử truyền đúng;
     // SendInput chỉ đọc mảng trong thời gian gọi.
-    unsafe {
-        SendInput(buf.len() as u32, buf.as_ptr(), size_of::<INPUT>() as i32);
-    }
+    let sent = unsafe { SendInput(buf.len() as u32, buf.as_ptr(), size_of::<INPUT>() as i32) };
+    sent as usize == buf.len()
 }
 
 /// Phím gốc: nhấn rồi nhả. Gửi cả lệnh nhả để phím không bị coi là còn giữ khi lệnh nhả
@@ -73,14 +72,16 @@ fn original_keys(buf: &mut Vec<INPUT>, o: &Original) {
 }
 
 /// Chỉ gửi lại phím gốc (sau khi chữ đã được sửa bằng kênh khác).
-pub fn send_original(o: &Original) {
+/// Trả về `false` nếu SendInput gửi thiếu sự kiện.
+pub fn send_original(o: &Original) -> bool {
     let mut buf = Vec::with_capacity(2);
     original_keys(&mut buf, o);
-    submit(&buf);
+    submit(&buf)
 }
 
 /// Thực hiện Action: lô 1 xóa (ký tự giả nếu `breaker` + Backspace), lô 2 gõ chữ mới + phím gốc.
-pub fn send(action: &Action, original: Option<&Original>, breaker: bool) {
+/// Trả về `false` nếu có lô gửi thiếu sự kiện (tầng gọi phải hủy state, không retry mù).
+pub fn send(action: &Action, original: Option<&Original>, breaker: bool) -> bool {
     let mut erase = Vec::with_capacity(4 + 2 * action.delete);
     if action.delete > 0 {
         let extra = if breaker {
@@ -101,9 +102,11 @@ pub fn send(action: &Action, original: Option<&Original>, breaker: bool) {
         original_keys(&mut write, o);
     }
 
-    submit(&erase);
+    if !submit(&erase) {
+        return false;
+    }
     if !erase.is_empty() && !write.is_empty() {
         std::thread::sleep(DELETE_SETTLE);
     }
-    submit(&write);
+    submit(&write)
 }

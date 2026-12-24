@@ -20,10 +20,13 @@ use super::wide;
 pub const WM_TRAY: u32 = WM_APP + 1;
 /// Yêu cầu ghi bảng chế độ theo app xuống file.
 pub const WM_SAVE_APPS: u32 = WM_APP + 2;
+/// Yêu cầu ghi hồ sơ học cá nhân (`learn.tsv`) xuống file ngoài hook.
+pub const WM_SAVE_LEARN: u32 = WM_APP + 3;
 pub const CMD_TOGGLE: i32 = 1;
 pub const CMD_QUIT: i32 = 2;
 pub const CMD_UNINSTALL: i32 = 3;
 pub const CMD_UPDATE: i32 = 4;
+pub const CMD_OPEN_CONFIG: i32 = 5;
 
 const ICON_V: u16 = 2;
 const ICON_E: u16 = 3;
@@ -147,10 +150,11 @@ impl Tray {
     /// `installed`: đang chạy bản đã cài → có mục kiểm tra cập nhật và gỡ cài đặt.
     pub fn menu(&self, vietnamese: bool, installed: bool) -> i32 {
         let toggle = wide("Tiếng Việt\tCtrl+Shift");
+        let open_cfg = wide("Mở thư mục cấu hình…");
         let quit = wide("Thoát cua");
         let uninstall = wide("Gỡ cài đặt cua…");
         let update = wide("Kiểm tra cập nhật…");
-        let version = wide(concat!("cua v", env!("CARGO_PKG_VERSION")));
+        let version = wide(concat!("CuaKey v", env!("CARGO_PKG_VERSION")));
         // SAFETY: tạo/hủy menu cục bộ; chuỗi sống tới hết hàm; hwnd là cửa sổ khay của ta.
         unsafe {
             let menu = CreatePopupMenu();
@@ -158,6 +162,7 @@ impl Tray {
             AppendMenuW(menu, MF_SEPARATOR, 0, null_mut());
             let flags = MF_STRING | if vietnamese { MF_CHECKED } else { 0 };
             AppendMenuW(menu, flags, CMD_TOGGLE as usize, toggle.as_ptr());
+            AppendMenuW(menu, MF_STRING, CMD_OPEN_CONFIG as usize, open_cfg.as_ptr());
             AppendMenuW(menu, MF_SEPARATOR, 0, null_mut());
             if installed {
                 AppendMenuW(menu, MF_STRING, CMD_UPDATE as usize, update.as_ptr());

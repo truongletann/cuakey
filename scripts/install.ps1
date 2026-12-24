@@ -1,9 +1,9 @@
-# Cài cua: tải cua.exe bản mới nhất từ GitHub Releases rồi chạy `cua install`.
-#   irm https://raw.githubusercontent.com/truongletann/cuago/main/scripts/install.ps1 | iex
+﻿# Cài CuaKey (cua): tải cua.exe bản mới nhất từ GitHub Releases rồi chạy `cua install`.
+#   irm https://raw.githubusercontent.com/truongletann/cuakey/main/scripts/install.ps1 | iex
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$url = 'https://github.com/truongletann/cuago/releases/latest/download/cua.exe'
+$url = 'https://github.com/truongletann/cuakey/releases/latest/download/cua.exe'
 $tmp = Join-Path $env:TEMP ("cua-setup-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 $exe = Join-Path $tmp 'cua.exe'

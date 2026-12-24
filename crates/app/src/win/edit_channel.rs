@@ -16,8 +16,8 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetForegroundWindow, GetQueueStatus, GetWindowThreadProcessId, QS_KEY,
-    SMTO_ABORTIFHUNG, SendMessageTimeoutW,
+    GWL_STYLE, GetClassNameW, GetForegroundWindow, GetQueueStatus, GetWindowLongW,
+    GetWindowThreadProcessId, QS_KEY, SMTO_ABORTIFHUNG, SendMessageTimeoutW,
 };
 
 const WM_GETTEXT: u32 = 0x000D;
@@ -25,6 +25,19 @@ const WM_GETTEXTLENGTH: u32 = 0x000E;
 const EM_GETSEL: u32 = 0x00B0;
 const EM_SETSEL: u32 = 0x00B1;
 const EM_REPLACESEL: u32 = 0x00C2;
+const EM_GETPASSWORDCHAR: u32 = 0x00D2;
+const ES_PASSWORD: i32 = 0x0020;
+
+/// Kết quả thao tác sửa chữ trên `VerifiedRange` (Spec 2.2):
+/// - `Applied`: đã xác minh và thay thế thành công.
+/// - `Rejected`: bị từ chối trước khi đụng vào nội dung màn hình (giữ nguyên, không sửa gì).
+/// - `Unknown`: đã gọi `EM_SETSEL` nhưng `EM_REPLACESEL` thất bại/không rõ (phải reset, không retry).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RewriteResult {
+    Applied,
+    Rejected,
+    Unknown,
+}
 
 /// Notepad treo thì bỏ cuộc nhanh, không giữ hook quá lâu.
 const TIMEOUT_MS: u32 = 50;
@@ -89,7 +102,19 @@ pub fn focused_edit(deadline: Instant) -> Option<Target> {
     let n = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
     let class = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
     let rich = class.starts_with("RichEdit");
-    (rich || class.eq_ignore_ascii_case("Edit")).then_some(Target { hwnd, rich })
+    if !(rich || class.eq_ignore_ascii_case("Edit")) {
+        return None;
+    }
+    // Loại ô mật khẩu trước khi đọc nội dung (Spec 2.2).
+    // SAFETY: GetWindowLongW chỉ đọc style của hwnd, an toàn với mọi hwnd hợp lệ.
+    let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) };
+    if style & ES_PASSWORD != 0 {
+        return None;
+    }
+    if send(hwnd, EM_GETPASSWORDCHAR, 0, 0).is_some_and(|ch| ch != 0) {
+        return None;
+    }
+    Some(Target { hwnd, rich })
 }
 
 impl Target {
@@ -112,33 +137,38 @@ impl Target {
         Some((end, if self.rich { collapse_crlf(&buf) } else { buf }))
     }
 
-    /// Thay `deleted` (các ký tự ngay trước con trỏ) bằng `insert`.
-    /// Trả về false nếu không làm được — khi đó chưa có gì thay đổi trên màn hình.
-    pub fn replace(&self, deleted: &str, insert: &str, deadline: Instant) -> bool {
+    /// Thay `deleted` (các ký tự ngay trước con trỏ) bằng `insert` kèm trạng thái rõ ràng
+    /// (`Applied | Rejected | Unknown`) cho đường `VerifiedRange` (không fallback SendInput).
+    pub fn replace_verified(&self, deleted: &str, insert: &str, deadline: Instant) -> RewriteResult {
         let deleted: Vec<u16> = deleted.encode_utf16().collect();
         let caret = loop {
             let Some((caret, text)) = self.caret_and_text() else {
-                return false;
+                return RewriteResult::Rejected;
             };
             if ends_at(&text, caret, &deleted) {
                 break caret;
             }
             if Instant::now() >= deadline {
-                return false;
+                return RewriteResult::Rejected;
             }
             std::thread::sleep(Duration::from_millis(1));
         };
         let from = caret - deleted.len();
         if send(self.hwnd, EM_SETSEL, from, caret as LPARAM).is_none() {
-            return false;
+            return RewriteResult::Rejected;
         }
         let wide: Vec<u16> = insert.encode_utf16().chain(Some(0)).collect();
         if send(self.hwnd, EM_REPLACESEL, 1, wide.as_ptr() as LPARAM).is_some() {
-            return true;
+            return RewriteResult::Applied;
         }
-        // Thay thất bại: bỏ vùng chọn để SendInput không gõ đè lên nó.
         let _ = send(self.hwnd, EM_SETSEL, caret, caret as LPARAM);
-        false
+        RewriteResult::Unknown
+    }
+
+    /// Thay `deleted` (các ký tự ngay trước con trỏ) bằng `insert`.
+    /// Trả về false nếu không làm được — khi đó chưa có gì thay đổi trên màn hình.
+    pub fn replace(&self, deleted: &str, insert: &str, deadline: Instant) -> bool {
+        self.replace_verified(deleted, insert, deadline) == RewriteResult::Applied
     }
 }
 

@@ -41,7 +41,9 @@ if ([T]::Title() -notmatch 'Untitled - Notepad') { "DUNG: focus khong phai Notep
 $h = [T]::Focused()
 $cases = [ordered]@{
   "xin is " = "xin is "; "xin if " = "xin if "; "nawsng " = "nắng "; "truwowngf " = "trường ";
-  "nguoiwf " = "người "; "vieetj nam " = "việt nam "; "ruowuj " = "rượu "; "text " = "text "
+  "nguowif " = "người "; "vieetj nam " = "việt nam "; "ruowuj " = "rượu "; "text " = "text ";
+  "cais bug as " = "cái bug á "; "cast as int " = "cast as int "; "hafm cos " = "hàm cos ";
+  "create user " = "create user "
 }
 # Có emoji (2 đơn vị UTF-16) đứng trước: vị trí con trỏ phải tính theo UTF-16.
 $emoji = [char]::ConvertFromUtf32(0x1F600) + " "

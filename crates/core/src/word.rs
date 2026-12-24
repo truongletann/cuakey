@@ -1,14 +1,31 @@
 //! Trạng thái của từ đang gõ: nhận từng phím chữ cái, áp luật Telex.
 
 use crate::chars::{self, Mark, TONE_HOI, TONE_HUYEN, TONE_NANG, TONE_NGA, TONE_NONE, TONE_SAC};
+use crate::learning::{Coda, ToneKey, ToneObservation, TonePos};
 use crate::syllable::{self, Letter};
+
+/// Kết quả kiểm tra cấu trúc của `Word` (tách biệt hoàn toàn khỏi ưu tiên ngôn ngữ Anh/Việt).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StructuralOutcome {
+    /// Giữ nguyên chuỗi đang hiển thị (Literal/Undo hợp lệ, kéo dài chữ, dựng lại sau Backspace).
+    KeepLiteral,
+    /// Phải trả về `raw` do sai cấu trúc âm tiết hoặc quy tắc structural Literal/Undo.
+    RestoreRaw,
+    /// Trạng thái bình thường: nếu có 2 ứng viên hợp lệ thì giao cho `Context` quyết định.
+    Normal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ToneEvent {
+    key: char,
+    /// Số ký tự trong `chs` ngay tại thời điểm phím dấu thanh được tiêu thụ.
+    chs_len: usize,
+}
 
 #[derive(Clone, Copy, Debug)]
 struct Ch {
     l: Letter,
     upper: bool,
-    /// Sinh ra từ phím 'w' đứng riêng (w → ư); gõ 'w' lần nữa thì bỏ hẳn.
-    from_w: bool,
     /// Dựng lại từ chữ đang hiện (sau Backspace): giữ nguyên dấu móc, không chuẩn hóa ươ → uơ.
     keep: bool,
 }
@@ -47,20 +64,20 @@ pub struct Word {
     tone: u8,
     raw: String,
     mode: Mode,
+    /// Dựng lại từ chữ đang hiển thị sau Backspace (raw không phải chuỗi phím gốc thật).
+    reconstructed: bool,
+    /// Số lần phím dấu thanh bị áp dụng/đổi/xóa trong từ hiện tại (>1 loại khỏi ToneProfile).
+    tone_changes: u8,
+    /// Thông tin phím dấu thanh gần nhất thực sự được tiêu thụ bởi `apply_modifier`.
+    tone_info: Option<ToneEvent>,
 }
 
-/// Từ tiếng Anh gõ Telex ra âm tiết Việt hợp lệ nhưng vô nghĩa hoặc rất hiếm (í, ì, hẻ, ửa…).
-/// Không đưa vào những từ trùng chữ Việt thật: "this" (thí), "rust" (rút), "list" (lít),
-/// "host" (hót), "now" (nơ), "docs" (dóc), "as" (á).
-const ENGLISH: &[&str] = &[
-    "is", "if", "of", "or", "us", "her", "hex", "per", "war", "how", "soon", "was", "row",
-    // Kết thúc bằng phím dấu gõ đúp: nếu không có trong danh sách thì thành "dif", "pas"…
-    // (gõ đúp ở cuối từ là cách hủy dấu của Telex: "ass" → "as").
+/// Ngoại lệ tương thích cho nhánh `Lit::Undo`: từ tiếng Anh kết thúc bằng phím dấu gõ đúp
+/// (`diff` → `dif`, `pass` → `pas`…) cần giữ trả về `raw`.
+/// Các từ ngắn ưu tiên tiếng Anh (`is`, `us`, `if`, `of`…) đã tách sang `context.rs`.
+const LITERAL_UNDO_ENGLISH: &[&str] = &[
     "diff", "off", "pass", "less", "miss", "boss", "loss", "mass", "mess", "guess", "kiss", "toss",
     "buff", "puff", "staff", "stuff", "cliff", "sniff", "err",
-    // Mũ gõ sau + phím dấu: "honor" → "hổn".
-    "honor", "honors", "donor", "donors", "sense", "tense", "dense", "lense", "reuse", "refuse",
-    "mama", "nana", "mono", "maya", "congo", "bongo",
 ];
 
 /// Chữ đang hiện (đã có dấu) có phải âm tiết tiếng Việt hợp lệ không.
@@ -97,6 +114,9 @@ impl Word {
             tone: TONE_NONE,
             raw: String::new(),
             mode: Mode::Normal,
+            reconstructed: false,
+            tone_changes: 0,
+            tone_info: None,
         }
     }
 
@@ -108,6 +128,19 @@ impl Word {
         &self.raw
     }
 
+    pub(crate) fn is_raw(&self) -> bool {
+        self.mode == Mode::Raw
+    }
+
+    pub(crate) fn is_literal(&self) -> bool {
+        matches!(self.mode, Mode::Literal { .. })
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn is_reconstructed(&self) -> bool {
+        self.reconstructed
+    }
+
     /// Chữ cái sau khi chuẩn hóa chính tả: vần "ươ" đứng cuối từ (không có phụ âm
     /// cuối, không có i/u theo sau) được viết là "uơ" (thuở, huơ).
     fn normalized(&self) -> Vec<Ch> {
@@ -116,22 +149,10 @@ impl Word {
         if let Some(p) = syllable::parse(&ls) {
             let n = &ls[p.nucleus..p.coda];
             let horn = |l: &Letter, b| l.base == b && l.mark == Mark::Horn;
-            // ư gõ bằng 'w' đứng riêng (người dùng chủ động muốn ư) hoặc dựng lại sau
-            // Backspace ("đường" xóa còn "đườ") → giữ nguyên.
-            let typed_u = chs.get(p.nucleus).is_some_and(|c| !c.from_w && !c.keep);
+            // Dựng lại sau Backspace ("đường" xóa còn "đườ") → giữ nguyên.
+            let typed_u = chs.get(p.nucleus).is_some_and(|c| !c.keep);
             if n.len() == 2 && p.coda == p.len && horn(&n[0], 'u') && horn(&n[1], 'o') && typed_u {
                 chs[p.nucleus].l.mark = Mark::None;
-            }
-            // "ư" + "o" không dấu mà có chữ theo sau ("nguwoi", "dduwong"): tiếng Việt không có vần
-            // "ưo", luôn là "ươ".
-            let followed = n.len() > 2 || p.coda < p.len;
-            if n.len() >= 2
-                && horn(&n[0], 'u')
-                && n[1].base == 'o'
-                && n[1].mark == Mark::None
-                && followed
-            {
-                chs[p.nucleus + 1].l.mark = Mark::Horn;
             }
         }
         chs
@@ -167,48 +188,111 @@ impl Word {
         }
     }
 
-    /// Từ đã biến đổi nhưng không phải âm tiết tiếng Việt hoàn chỉnh, hoặc là từ tiếng Anh
-    /// thông dụng mà Telex biến thành chữ Việt hiếm gặp → nên trả về phím gốc.
-    pub fn should_restore(&self) -> bool {
+    /// Đánh giá thuần cấu trúc ở thời điểm commit (tách khỏi ưu tiên ngôn ngữ Anh/Việt).
+    pub(crate) fn structural_outcome(&self) -> StructuralOutcome {
         // Raw dựng lại từ chữ đang hiện (sau Backspace) không phải phím gốc thật: không khôi phục.
-        if !self.raw.is_ascii() || self.display() == self.raw {
-            return false;
+        if !self.raw.is_ascii() {
+            return StructuralOutcome::KeepLiteral;
         }
-        if let Mode::Literal { tail, why, .. } = &self.mode {
-            let extra = tail.chars().count();
-            let english = ENGLISH.contains(&self.raw.to_ascii_lowercase().as_str());
-            return match why {
-                // Gõ đúp rồi gõ tiếp:
-                // - ngay sau là phụ âm cuối tiếng Việt (c, m, n, p, t): người dùng chủ động hủy
-                //   dấu, giữ 1 chữ như Telex chuẩn ("tess"+"t" → "test", "xoo"+"ng" → "xoong");
-                // - còn lại (nguyên âm, l, s…) là chữ đôi tiếng Anh ("err"+"or", "off"+"line")
-                //   → trả phím gốc, trừ khi ra chữ Việt hợp lệ.
-                // - phím dấu (s f r x j) gõ thêm lần nữa ngay sau cặp đúp ("errr"+"or",
-                //   "sss"): người dùng dùng luật "gõ đúp phím dấu = 1 chữ" → giữ chữ đang hiện.
-                Lit::Undo => {
-                    let mut t = tail.chars().map(|c| c.to_ascii_lowercase());
-                    let (undo_key, after) = (t.next(), t.next());
-                    let tone_key = undo_key.is_some_and(|k| tone_of(k).is_some());
-                    // Phụ âm cuối chỉ tính khi từ kết thúc ngay sau nó ("tess"+"t"); từ ghép
-                    // tiếng Anh dài hơn ("pass"+"port", "off"+"topic") là chữ đôi thật.
-                    let deliberate = (extra == 2
-                        && matches!(after, Some('c' | 'm' | 'n' | 'p' | 't')))
-                        || (tone_key && after == undo_key);
-                    // Hiện ít hơn phím gõ từ 2 chữ trở lên: đã nuốt cả phím dấu khác trước đó
-                    // ("tariff" → "taif"), không phải hủy dấu 1 phím → tiếng Anh.
-                    let lost = self.raw.chars().count() - self.display().chars().count();
-                    english
-                        || lost >= 2
-                        || (extra > 1 && !deliberate && !valid_display(&self.display()))
+        match &self.mode {
+            Mode::Raw => StructuralOutcome::RestoreRaw,
+            Mode::Literal { tail, why, .. } => {
+                if self.display() == self.raw {
+                    return StructuralOutcome::KeepLiteral;
                 }
-                Lit::Elongation { gap: true } => extra == 1,
-                _ => false,
-            };
+                let extra = tail.chars().count();
+                let undo_en = LITERAL_UNDO_ENGLISH.contains(&self.raw.to_ascii_lowercase().as_str());
+                let restore = match why {
+                    // Gõ đúp rồi gõ tiếp:
+                    // - ngay sau là phụ âm cuối tiếng Việt (c, m, n, p, t): người dùng chủ động hủy
+                    //   dấu, giữ 1 chữ như Telex chuẩn ("tess"+"t" → "test", "xoo"+"ng" → "xoong");
+                    // - còn lại (nguyên âm, l, s…) là chữ đôi tiếng Anh ("err"+"or", "off"+"line")
+                    //   → trả phím gốc, trừ khi ra chữ Việt hợp lệ.
+                    // - phím dấu (s f r x j) gõ thêm lần nữa ngay sau cặp đúp ("errr"+"or",
+                    //   "sss"): người dùng dùng luật "gõ đúp phím dấu = 1 chữ" → giữ chữ đang hiện.
+                    Lit::Undo => {
+                        let mut t = tail.chars().map(|c| c.to_ascii_lowercase());
+                        let (undo_key, after) = (t.next(), t.next());
+                        let tone_key = undo_key.is_some_and(|k| tone_of(k).is_some());
+                        // Phụ âm cuối chỉ tính khi từ kết thúc ngay sau nó ("tess"+"t"); từ ghép
+                        // tiếng Anh dài hơn ("pass"+"port", "off"+"topic") là chữ đôi thật.
+                        let deliberate = (extra == 2
+                            && matches!(after, Some('c' | 'm' | 'n' | 'p' | 't')))
+                            || (tone_key && after == undo_key);
+                        // Hiện ít hơn phím gõ từ 2 chữ trở lên: đã nuốt cả phím dấu khác trước đó
+                        // ("tariff" → "taif"), không phải hủy dấu 1 phím → tiếng Anh.
+                        let lost = self.raw.chars().count() - self.display().chars().count();
+                        undo_en
+                            || lost >= 2
+                            || (extra > 1 && !deliberate && !valid_display(&self.display()))
+                    }
+                    Lit::Elongation { gap: true } => extra == 1,
+                    _ => false,
+                };
+                if restore {
+                    StructuralOutcome::RestoreRaw
+                } else {
+                    StructuralOutcome::KeepLiteral
+                }
+            }
+            Mode::Normal => {
+                if self.display() == self.raw {
+                    StructuralOutcome::Normal
+                } else if !syllable::valid_complete(&self.letters(), self.tone) {
+                    StructuralOutcome::RestoreRaw
+                } else {
+                    StructuralOutcome::Normal
+                }
+            }
         }
+    }
+
+    /// Có đúng hai ứng viên hợp lệ khác nhau (`raw` ASCII thật và kết quả Telex hoàn chỉnh).
+    pub(crate) fn has_dual_candidates(&self) -> bool {
         self.mode == Mode::Normal
+            && !self.reconstructed
+            && self.raw.is_ascii()
             && self.display() != self.raw
-            && (!syllable::valid_complete(&self.letters(), self.tone)
-                || ENGLISH.contains(&self.raw.to_ascii_lowercase().as_str()))
+            && syllable::valid_complete(&self.letters(), self.tone)
+    }
+
+    /// Trích xuất quan sát thứ tự phím dấu thanh so với phụ âm cuối (dùng cho `ToneProfile`).
+    /// Bỏ qua ca đổi/xóa thanh (`tone_changes != 1`), ca dựng lại, không có phụ âm cuối hợp lệ.
+    #[allow(dead_code)]
+    pub(crate) fn tone_observation(&self) -> Option<ToneObservation> {
+        if self.mode != Mode::Normal
+            || self.reconstructed
+            || self.tone == TONE_NONE
+            || self.tone_changes != 1
+        {
+            return None;
+        }
+        let ev = self.tone_info?;
+        let letters = self.letters();
+        let p = syllable::parse(&letters)?;
+        if p.coda >= p.len {
+            return None;
+        }
+        let coda_str: String = letters[p.coda..].iter().map(|l| l.base).collect();
+        let coda = Coda::parse(&coda_str)?;
+        let shaped = letters[p.nucleus..p.coda]
+            .iter()
+            .any(|l| l.mark != Mark::None);
+        let pos = if ev.chs_len <= p.coda {
+            TonePos::Before
+        } else if ev.chs_len >= p.len {
+            TonePos::After
+        } else {
+            TonePos::Inside
+        };
+        Some(ToneObservation {
+            key: ToneKey {
+                tone_key: ev.key,
+                coda,
+                shaped,
+            },
+            pos,
+        })
     }
 
     /// Chuyển sang hiện phím gốc cho tới hết từ (phím Esc).
@@ -220,6 +304,7 @@ impl Word {
     pub fn from_display(s: &str) -> Self {
         let mut w = Word::new();
         w.raw = s.to_string();
+        w.reconstructed = true;
         for c in s.chars() {
             match chars::decompose(c) {
                 Some((base, mark, tone, upper)) => {
@@ -229,7 +314,6 @@ impl Word {
                     w.chs.push(Ch {
                         l: Letter { base, mark },
                         upper,
-                        from_w: false,
                         keep: true,
                     });
                 }
@@ -297,7 +381,6 @@ impl Word {
                     mark: Mark::None,
                 },
                 upper,
-                from_w: false,
                 keep: false,
             });
         }
@@ -338,6 +421,8 @@ impl Word {
             }
             if self.tone == t {
                 self.tone = TONE_NONE;
+                self.tone_info = None;
+                self.tone_changes = self.tone_changes.saturating_add(1);
                 if consecutive {
                     // "ass" → "as": hủy dấu chủ động.
                     self.freeze(key);
@@ -347,6 +432,11 @@ impl Word {
                 }
             } else {
                 self.tone = t;
+                self.tone_info = Some(ToneEvent {
+                    key: k,
+                    chs_len: self.chs.len(),
+                });
+                self.tone_changes = self.tone_changes.saturating_add(1);
             }
             return true;
         }
@@ -354,13 +444,14 @@ impl Word {
         match k {
             'z' if self.tone != TONE_NONE => {
                 self.tone = TONE_NONE;
+                self.tone_info = None;
+                self.tone_changes = self.tone_changes.saturating_add(1);
                 true
             }
-            // Mũ chỉ khi phím ngay trước là cùng chữ: "here" không thành "hể" vì có 'r' xen giữa.
+            // Mũ chỉ khi gõ liền 2 phím giống nhau (aa → â, ee → ê, oo → ô).
             'a' | 'e' | 'o' if consecutive => self.apply_hat(k, key),
-            'a' | 'e' | 'o' => self.apply_late_hat(k),
             'd' => self.apply_bar(key),
-            'w' => self.apply_horn(key),
+            'w' => self.apply_horn(key, prev_raw),
             _ => false,
         }
     }
@@ -382,11 +473,8 @@ impl Word {
         true
     }
 
-    /// dd → đ (chỉ ở đầu từ).
+    /// dd → đ (chỉ khi gõ liền ở đầu từ).
     fn apply_bar(&mut self, key: char) -> bool {
-        if self.chs.len() > 1 {
-            return self.apply_late_bar();
-        }
         if self.chs.len() != 1 || self.chs[0].l.base != 'd' {
             return false;
         }
@@ -399,141 +487,153 @@ impl Word {
         true
     }
 
-    /// Dấu mũ gõ sau phụ âm cuối hoặc sau nguyên âm khác ("vietej" → việt, "khongo" → không,
-    /// "toio" → tôi), kể cả sau phím dấu thanh ("vietje", "toifo"). Vần mở một nguyên âm thì
-    /// không: "here", "there", "these" giữ nguyên.
-    fn apply_late_hat(&mut self, k: char) -> bool {
-        let letters: Vec<Letter> = self.chs.iter().map(|c| c.l).collect();
-        let Some(p) = syllable::parse(&letters) else {
+    /// aw → ă, ow → ơ, uw → ư, uow → ươ (chỉ khi gõ 'w' ngay liền sau nguyên âm).
+    /// Gõ 'w' lần nữa ngay sau đó thì hủy dấu (aww → aw, oww → ow, uww → uw, uoww → uow).
+    fn apply_horn(&mut self, key: char, prev_raw: Option<char>) -> bool {
+        let Some(prev) = prev_raw.map(|p| p.to_ascii_lowercase()) else {
             return false;
         };
-        if p.coda == p.nucleus {
-            return false;
-        }
-        // Không có phụ âm cuối: chỉ khi vần đã có nguyên âm khác theo sau ("toio" → tôi,
-        // "quaya" → quây). "queue" giữ nguyên ("quêu" không có trong tiếng Việt).
-        let queue = p.nucleus == 2 && self.chs[0].l.base == 'q' && k == 'e';
-        if p.coda == p.len && (p.coda - p.nucleus < 2 || queue) {
-            return false;
-        }
-        let target = (p.nucleus..p.coda)
-            .find(|&i| self.chs[i].l.base == k && self.chs[i].l.mark == Mark::None);
-        match target {
-            Some(i) => {
-                self.chs[i].l.mark = Mark::Hat;
-                // Mũ phải ra vần có thật: "ngoe"+"o" là ngoeo, không phải "ngôe".
-                if !syllable::valid_prefix(&self.letters(), self.tone) {
-                    self.chs[i].l.mark = Mark::None;
-                    return false;
-                }
-                true
-            }
-            None => false,
-        }
-    }
-
-    /// "d" gõ sau đổi "d" đầu từ thành "đ" ("dangwd" → đăng, "dongd" → đong), khi từ đã có phụ
-    /// âm cuối hoặc đã có dấu — "did", "dad" giữ nguyên tiếng Anh.
-    fn apply_late_bar(&mut self) -> bool {
-        if self.chs[0].l.base != 'd' || self.chs[0].l.mark != Mark::None {
-            return false;
-        }
-        let letters: Vec<Letter> = self.chs.iter().map(|c| c.l).collect();
-        let Some(p) = syllable::parse(&letters) else {
-            return false;
-        };
-        let has_coda = p.coda < p.len && p.coda > p.nucleus;
-        // Vần mở 1 nguyên âm chỉ có mũ ("deed", "did", "dad") là tiếng Anh; cần dấu thanh, dấu
-        // từ w ("dowd" → đơ) hoặc vần 2 nguyên âm ("daod" → đao).
-        let horn = self
-            .chs
-            .iter()
-            .any(|c| matches!(c.l.mark, Mark::Horn | Mark::Breve));
-        let open_ok = self.tone != TONE_NONE || horn || p.coda - p.nucleus >= 2;
-        if p.nucleus > 1 || !(has_coda || open_ok) {
-            return false;
-        }
-        self.chs[0].l.mark = Mark::Bar;
-        if !syllable::valid_prefix(&self.letters(), self.tone) {
-            self.chs[0].l.mark = Mark::None;
-            return false;
-        }
-        true
-    }
-
-    /// w → ă / ơ / ư / ươ, áp vào vần ở bất kỳ vị trí nào sau đó.
-    fn apply_horn(&mut self, key: char) -> bool {
         let letters = self.letters();
         let Some(p) = syllable::parse(&letters) else {
             return false;
         };
-        let (s, e) = (p.nucleus, p.coda);
-        let n = &letters[s..e];
-
-        if n.is_empty() {
-            if self.chs.iter().any(|c| c.l.is_vowel()) {
-                return false;
-            }
-            let upper = key.is_uppercase();
-            self.chs.push(Ch {
-                l: Letter {
-                    base: 'u',
-                    mark: Mark::Horn,
-                },
-                upper,
-                from_w: true,
-                keep: false,
-            });
-            return true;
+        let len = self.chs.len();
+        if len == 0 || len - 1 < p.nucleus || p.coda != len {
+            return false;
         }
-
-        // "uo" → "ươ" (cả khi đã có ư hoặc ô).
-        for i in 0..n.len().saturating_sub(1) {
-            let (u, o) = (n[i], n[i + 1]);
-            let fresh = !(u.mark == Mark::Horn && o.mark == Mark::Horn);
-            if u.base == 'u'
-                && o.base == 'o'
-                && matches!(u.mark, Mark::None | Mark::Horn)
-                && matches!(o.mark, Mark::None | Mark::Hat)
-                && fresh
-            {
-                self.chs[s + i].l.mark = Mark::Horn;
-                self.chs[s + i + 1].l.mark = Mark::Horn;
-                return true;
-            }
-        }
-
-        // Đã có móc/trăng → gõ w lần nữa là hủy.
-        if n.iter().any(|l| matches!(l.mark, Mark::Horn | Mark::Breve)) {
-            self.chs.retain(|c| !c.from_w);
-            for c in &mut self.chs {
-                if matches!(c.l.mark, Mark::Horn | Mark::Breve) {
-                    c.l.mark = Mark::None;
-                }
+        let last = len - 1;
+        if prev == 'w' && matches!(self.chs[last].l.mark, Mark::Horn | Mark::Breve) {
+            let undo_u = self.chs[last].l.base == 'o'
+                && last > p.nucleus
+                && self.chs[last - 1].l.base == 'u'
+                && self.chs[last - 1].l.mark == Mark::Horn;
+            self.chs[last].l.mark = Mark::None;
+            if undo_u {
+                self.chs[last - 1].l.mark = Mark::None;
             }
             self.freeze(key);
             return true;
         }
-
-        let find = |base: char| n.iter().position(|l| l.base == base);
-        let target = if let Some(i) = n
-            .windows(2)
-            .position(|w| w[0].base == 'o' && w[1].base == 'a')
-        {
-            Some((i + 1, Mark::Breve))
-        } else if let Some(i) = find('u') {
-            Some((i, Mark::Horn))
-        } else if let Some(i) = find('o') {
-            Some((i, Mark::Horn))
-        } else {
-            find('a').map(|i| (i, Mark::Breve))
-        };
-        match target {
-            Some((i, m)) => {
-                self.chs[s + i].l.mark = m;
+        if prev != self.chs[last].l.base || self.chs[last].l.mark != Mark::None {
+            return false;
+        }
+        match self.chs[last].l.base {
+            'a' => {
+                self.chs[last].l.mark = Mark::Breve;
                 true
             }
-            None => false,
+            'u' => {
+                self.chs[last].l.mark = Mark::Horn;
+                true
+            }
+            'o' => {
+                self.chs[last].l.mark = Mark::Horn;
+                // uow → ươ (khi 'u' thuộc vần, không phải 'qu' trong "quơ").
+                if last > p.nucleus
+                    && self.chs[last - 1].l.base == 'u'
+                    && self.chs[last - 1].l.mark == Mark::None
+                {
+                    self.chs[last - 1].l.mark = Mark::Horn;
+                }
+                true
+            }
+            _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn word_from(keys: &str) -> Word {
+        let mut w = Word::new();
+        for k in keys.chars() {
+            w.push(k);
+        }
+        w
+    }
+
+    #[test]
+    fn tone_observation_ba_vi_tri_va_shaped() {
+        // Coda 2 ký tự ng: trước / giữa / sau.
+        let before = word_from("dduwsng").tone_observation().unwrap();
+        assert_eq!(before.key.tone_key, 's');
+        assert_eq!(before.key.coda, Coda::Ng);
+        assert!(before.key.shaped);
+        assert_eq!(before.pos, TonePos::Before);
+
+        let inside = word_from("dduwnsg").tone_observation().unwrap();
+        assert_eq!(inside.pos, TonePos::Inside);
+
+        let after = word_from("dduwngs").tone_observation().unwrap();
+        assert_eq!(after.pos, TonePos::After);
+
+        // Có dấu phụ vs không dấu phụ.
+        let v_before = word_from("Vieejt").tone_observation().unwrap();
+        assert_eq!(
+            v_before,
+            ToneObservation {
+                key: ToneKey {
+                    tone_key: 'j',
+                    coda: Coda::T,
+                    shaped: true,
+                },
+                pos: TonePos::Before,
+            }
+        );
+
+        let v_after = word_from("vieets").tone_observation().unwrap();
+        assert_eq!(
+            v_after,
+            ToneObservation {
+                key: ToneKey {
+                    tone_key: 's',
+                    coda: Coda::T,
+                    shaped: true,
+                },
+                pos: TonePos::After,
+            }
+        );
+
+        // Phụ âm đầu 's' không được nhầm thành phím dấu thanh.
+        let sang = word_from("sangs").tone_observation().unwrap();
+        assert_eq!(
+            sang,
+            ToneObservation {
+                key: ToneKey {
+                    tone_key: 's',
+                    coda: Coda::Ng,
+                    shaped: false,
+                },
+                pos: TonePos::After,
+            }
+        );
+
+        // Đổi thanh / xóa thanh / dựng lại bị loại khỏi ToneProfile.
+        assert_eq!(word_from("basnf").tone_observation(), None);
+        assert_eq!(word_from("asz").tone_observation(), None);
+        assert_eq!(Word::from_display("việt").tone_observation(), None);
+    }
+
+    #[test]
+    fn tach_structural_restore_khoi_language_preference() {
+        // "is" và "us" là âm tiết Việt hợp lệ -> structural Normal + dual candidates.
+        let is_w = word_from("is");
+        assert_eq!(is_w.structural_outcome(), StructuralOutcome::Normal);
+        assert!(is_w.has_dual_candidates());
+
+        // "user" là âm tiết không hợp lệ -> structural RestoreRaw.
+        let user_w = word_from("user");
+        assert_eq!(user_w.structural_outcome(), StructuralOutcome::RestoreRaw);
+        assert!(!user_w.has_dual_candidates());
+
+        // "pass" thuộc Literal/Undo English -> structural RestoreRaw.
+        let pass_w = word_from("pass");
+        assert_eq!(pass_w.structural_outcome(), StructuralOutcome::RestoreRaw);
+
+        // "ass" (hủy dấu chủ động) -> KeepLiteral.
+        let ass_w = word_from("ass");
+        assert_eq!(ass_w.structural_outcome(), StructuralOutcome::KeepLiteral);
     }
 }

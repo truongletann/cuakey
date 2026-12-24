@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>cua — Ghi nhận thói quen gõ tiếng Việt</title>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --card: #171a21;
+      --border: #2a2f3a;
+      --text: #e6e8ee;
+      --muted: #8b93a7;
+      --accent: #ff6a3d;
+      --accent-soft: rgba(255, 106, 61, 0.14);
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.55;
+      padding: 28px 18px 60px;
+    }
+    .wrap { max-width: 820px; margin: 0 auto; }
+    h1 { margin: 0 0 6px; font-size: 24px; letter-spacing: -0.02em; }
+    .sub { color: var(--muted); margin: 0 0 20px; font-size: 14px; }
+    .guide {
+      background: var(--accent-soft);
+      border: 1px solid rgba(255, 106, 61, 0.35);
+      border-radius: 10px;
+      padding: 14px 16px;
+      margin-bottom: 22px;
+      font-size: 14px;
+    }
+    .guide strong { color: #ffb099; }
+    .guide ol { margin: 6px 0 0; padding-left: 20px; }
+    .guide li { margin: 3px 0; }
+    .warn-banner {
+      display: none;
+      background: rgba(245, 158, 11, 0.14);
+      border: 1px solid rgba(245, 158, 11, 0.5);
+      color: #fcd34d;
+      border-radius: 8px;
+      padding: 10px 14px;
+      margin-bottom: 16px;
+      font-size: 13.5px;
+    }
+    .warn-banner.show { display: block; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+      margin-bottom: 14px;
+      transition: border-color 0.15s;
+    }
+    .card.active { border-color: var(--accent); }
+    .card.done { border-color: rgba(34, 197, 94, 0.45); }
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+      gap: 10px;
+    }
+    .tag {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .status {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .card.done .status { color: var(--ok); }
+    .target {
+      font-size: 17px;
+      font-weight: 500;
+      margin: 0 0 10px;
+      user-select: none;
+      color: #f3f4f8;
+    }
+    .row { display: flex; gap: 8px; align-items: center; }
+    input[type="text"] {
+      width: 100%;
+      background: #0c0e12;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 15px;
+      padding: 10px 12px;
+      outline: none;
+    }
+    input[type="text"]:focus { border-color: var(--accent); }
+    button {
+      background: #232834;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 13px;
+      font-size: 13px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    button:hover { background: #2c3241; }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+      font-weight: 600;
+      padding: 11px 18px;
+      font-size: 14px;
+    }
+    button.primary:hover { filter: brightness(1.08); }
+    .meta {
+      margin-top: 6px;
+      font-size: 12px;
+      color: var(--muted);
+      font-family: var(--mono);
+    }
+    .actions {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+      margin-top: 22px;
+    }
+    .copied {
+      color: var(--ok);
+      font-size: 13.5px;
+      font-weight: 500;
+      opacity: 0;
+      transition: opacity 0.2s;
+    }
+    .copied.show { opacity: 1; }
+    pre {
+      margin-top: 16px;
+      background: #0c0e12;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      color: #cbd5e1;
+      overflow-x: auto;
+      max-height: 360px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>cua — Thu thập thói quen gõ tiếng Việt</h1>
+    <p class="sub">Ghi lại chuỗi phím thô để phân tích chính xác quy luật bỏ dấu, thứ tự gõ và cách xử lý tiếng Anh / code của bạn.</p>
+
+    <div class="guide">
+      <strong>Cách làm (mất ~1 phút):</strong>
+      <ol>
+        <li>Chuyển bộ gõ hiện tại (Unikey / EVKey / cua...) sang chế độ <strong>E (tiếng Anh)</strong> hoặc tắt hẳn.</li>
+        <li>Gõ lại từng câu bên dưới theo đúng <strong>phản xạ tay tự nhiên</strong> như khi bạn đang gõ tiếng Việt bình thường (ví dụ gõ <code>nguoiwf</code>, <code>vieetj</code>, <code>vietej</code>... cứ để nó hiện nguyên phím thô như vậy).</li>
+        <li>Bấm <strong>Enter</strong> hoặc <strong>Tab</strong> để sang câu tiếp theo. Gõ xong bấm <strong>Copy kết quả</strong> và dán lại vào khung chat.</li>
+      </ol>
+    </div>
+
+    <div id="imeWarn" class="warn-banner">
+      ⚠️ Phát hiện có ký tự tiếng Việt có dấu trong ô nhập! Bạn hãy chuyển bộ gõ sang chế độ <strong>E (English)</strong>, bấm nút <strong>Gõ lại</strong> ở câu vừa rồi và gõ lại bằng phím thô nhé.
+    </div>
+
+    <div id="list"></div>
+
+    <div class="actions">
+      <button class="primary" id="copyBtn">Copy kết quả gửi cho AI phân tích</button>
+      <button id="togglePreviewBtn">Xem / Ẩn dữ liệu</button>
+      <button id="resetAllBtn">Làm lại tất cả</button>
+      <span id="copiedMsg" class="copied">✓ Đã copy! Dán thẳng vào khung chat là được.</span>
+    </div>
+
+    <pre id="preview" style="display:none;"></pre>
+  </div>
+
+  <script>
+    const SENTENCES = [
+      {
+        id: "S1",
+        label: "Câu 1 · Tiếng Việt cơ bản & thứ tự bỏ dấu",
+        target: "Hôm nay người Việt Nam viết đoạn code rất mượt mà và ổn định."
+      },
+      {
+        id: "S2",
+        label: "Câu 2 · Vần khó, kiểu dấu cũ/mới & uơ/ươ",
+        target: "Chiều thuở xưa, anh ấy giữ gìn quyết tâm, khỏe khoắn, hòa nhã, thúy kiều và hươu cao cổ."
+      },
+      {
+        id: "S3",
+        label: "Câu 3 · Phím w, viết tắt đ, kéo dài chữ & chữ HOA",
+        target: "Lưu ý: ư đứng một mình như từ tư, được, đc, trờiiii và VIỆT NAM."
+      },
+      {
+        id: "S4",
+        label: "Câu 4 · Tiếng Anh & cú pháp code xen kẽ",
+        target: "Khi gặp error ở file test.rs, hãy kiểm tra hàm getUserName, biến max_width và lệnh git diff --stat."
+      },
+      {
+        id: "S5",
+        label: "Câu 5 · Từ tiếng Anh trùng chữ Việt thật",
+        target: "Tôi dùng Rust để xử lý list, pass, is, if, of, this và struct::new()."
+      }
+    ];
+
+    const records = SENTENCES.map(() => ({
+      keys: [],
+      hasNonAscii: false,
+      startedAt: null
+    }));
+
+    const listEl = document.getElementById("list");
+    const warnEl = document.getElementById("imeWarn");
+    const previewEl = document.getElementById("preview");
+    const copiedMsg = document.getElementById("copiedMsg");
+
+    function updateWarn() {
+      const any = records.some(r => r.hasNonAscii);
+      warnEl.classList.toggle("show", any);
+    }
+
+    function formatKey(e) {
+      if (e.key === "Backspace") return "⌫";
+      if (e.key === "Escape") return "⎋";
+      if (e.key === "Enter") return "⏎";
+      if (e.key === "Tab") return "⇥";
+      if (e.key === " ") return "␣";
+      if (e.key.length === 1) return e.key;
+      return null;
+    }
+
+    function buildReport() {
+      const lines = ["=== CUA TYPING PROFILE ==="];
+      SENTENCES.forEach((s, i) => {
+        const input = document.getElementById("in-" + i);
+        const raw = input.value;
+        const r = records[i];
+        const seq = r.keys.join("");
+        const bsCount = r.keys.filter(k => k === "⌫").length;
+        const escCount = r.keys.filter(k => k === "⎋").length;
+        lines.push(`\n[${s.id}] Target: ${s.target}`);
+        lines.push(`[${s.id}] Typed : ${raw}`);
+        if (bsCount > 0 || escCount > 0 || r.hasNonAscii) {
+          lines.push(`[${s.id}] Keys  : ${seq} (BS:${bsCount}, ESC:${escCount}${r.hasNonAscii ? ", NON_ASCII" : ""})`);
+        }
+      });
+      lines.push("\n=== END ===");
+      return lines.join("\n");
+    }
+
+    function refreshPreview() {
+      if (previewEl.style.display !== "none") {
+        previewEl.textContent = buildReport();
+      }
+    }
+
+    SENTENCES.forEach((s, i) => {
+      const card = document.createElement("div");
+      card.className = "card";
+      card.id = "card-" + i;
+      card.innerHTML = `
+        <div class="card-head">
+          <span class="tag">${s.label}</span>
+          <span class="status" id="st-${i}">Chưa gõ</span>
+        </div>
+        <p class="target">${s.target}</p>
+        <div class="row">
+          <input type="text" id="in-${i}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Tắt bộ gõ (chế độ E) rồi gõ câu trên vào đây...">
+          <button type="button" id="clr-${i}">Gõ lại</button>
+        </div>
+        <div class="meta" id="meta-${i}">0 phím</div>
+      `;
+      listEl.appendChild(card);
+
+      const input = card.querySelector("#in-" + i);
+      const status = card.querySelector("#st-" + i);
+      const meta = card.querySelector("#meta-" + i);
+      const clr = card.querySelector("#clr-" + i);
+
+      input.addEventListener("focus", () => {
+        document.querySelectorAll(".card").forEach(c => c.classList.remove("active"));
+        card.classList.add("active");
+      });
+
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          const next = document.getElementById("in-" + (i + 1));
+          if (next) next.focus();
+          else document.getElementById("copyBtn").focus();
+          return;
+        }
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const token = formatKey(e);
+        if (!token) return;
+        const r = records[i];
+        if (!r.startedAt) r.startedAt = performance.now();
+        r.keys.push(token);
+      });
+
+      input.addEventListener("input", () => {
+        const val = input.value;
+        const r = records[i];
+        r.hasNonAscii = /[^\x00-\x7F]/.test(val);
+        updateWarn();
+        const wordsTyped = val.trim() ? val.trim().split(/\s+/).length : 0;
+        const wordsTarget = s.target.trim().split(/\s+/).length;
+        const done = wordsTyped >= Math.max(1, wordsTarget - 1);
+        card.classList.toggle("done", done && !r.hasNonAscii);
+        status.textContent = r.hasNonAscii
+          ? "⚠️ Có dấu tiếng Việt (hãy tắt bộ gõ)"
+          : done ? "✓ Đã gõ" : `Đang gõ (${wordsTyped}/${wordsTarget} từ)`;
+        const bs = r.keys.filter(k => k === "⌫").length;
+        meta.textContent = `${r.keys.length} phím · ${bs} Backspace`;
+        refreshPreview();
+      });
+
+      clr.addEventListener("click", () => {
+        input.value = "";
+        records[i] = { keys: [], hasNonAscii: false, startedAt: null };
+        card.classList.remove("done");
+        status.textContent = "Chưa gõ";
+        meta.textContent = "0 phím";
+        updateWarn();
+        refreshPreview();
+        input.focus();
+      });
+    });
+
+    document.getElementById("copyBtn").addEventListener("click", async () => {
+      const text = buildReport();
+      previewEl.textContent = text;
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      copiedMsg.classList.add("show");
+      setTimeout(() => copiedMsg.classList.remove("show"), 3500);
+    });
+
+    document.getElementById("togglePreviewBtn").addEventListener("click", () => {
+      const show = previewEl.style.display === "none";
+      previewEl.style.display = show ? "block" : "none";
+      if (show) previewEl.textContent = buildReport();
+    });
+
+    document.getElementById("resetAllBtn").addEventListener("click", () => {
+      SENTENCES.forEach((_, i) => document.getElementById("clr-" + i).click());
+      document.getElementById("in-0").focus();
+    });
+
+    document.getElementById("in-0").focus();
+  </script>
+</body>
+</html>

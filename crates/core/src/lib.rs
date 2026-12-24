@@ -5,9 +5,18 @@
 
 mod chars;
 mod config;
+mod context;
 mod engine;
+mod learning;
+mod lexicon;
 mod syllable;
 mod word;
 
+#[cfg(test)]
+mod lexicon_gen;
+#[cfg(test)]
+mod p0_audit;
+
 pub use config::Config;
+pub use context::BoundaryKind;
 pub use engine::{Action, Engine};

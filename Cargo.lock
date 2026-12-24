@@ -32,7 +32,7 @@ checksum = "8fd9f3db6f2cfef61c10613071955154ffdc9e515daebff26de4b54e35038fdd"
 
 [[package]]
 name = "cua"
-version = "0.1.11"
+version = "0.2.0"
 dependencies = [
  "cua-core",
  "ed25519-compact",
@@ -43,11 +43,11 @@ dependencies = [
 
 [[package]]
 name = "cua-core"
-version = "0.1.11"
+version = "0.2.0"
 
 [[package]]
 name = "cua-release"
-version = "0.1.11"
+version = "0.2.0"
 dependencies = [
  "ed25519-compact",
 ]
