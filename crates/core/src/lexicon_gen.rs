@@ -24,9 +24,10 @@ const VI_ANCHORS: &[&str] = &[
     "được", "em", "gì", "giá", "giận", "hàm", "hay", "học", "khai", "khi", "không", "kì", "kỳ",
     "là", "lại", "làm", "lên", "mã", "mập", "mấy", "mới", "một", "mua", "muốn", "này", "nói",
     "nhà", "nhiều", "những", "nước", "ở", "phớt", "qua", "ra", "sau", "sẽ", "tạo", "tay", "tên",
-    "thấy", "thắt", "tiếng", "tiền", "tôi", "trong", "trộm", "từ", "uống", "vài", "về", "vị",
-    "viết", "xạo", "xe", "xem", "xin", "xuống", "ăn", "ngủ", "nghĩa", "nha", "nữa", "rồi", "đâu",
-    "sao", "quá", "vậy", "thế", "đúng", "luôn", "chứ", "kìa", "nửa", "chục", "mỗi", "trị",
+    "thấy", "thắt", "tiếng", "tiền", "tôi", "trong", "trộm", "từ", "uống", "vài", "vãi", "về",
+    "vị", "viết", "xạo", "xe", "xem", "xin", "xuống", "ăn", "ngủ", "nghĩa", "nha", "nữa", "rồi",
+    "đâu", "sao", "quá", "vậy", "thế", "đúng", "luôn", "chứ", "kìa", "nửa", "chục", "mỗi", "trị",
+    "cay",
 ];
 
 /// Tập từ tiếng Anh / dev / tài chính đặc hiệu làm `StrongEn` anchor (không chứa teencode/tiếng cười).
@@ -300,6 +301,7 @@ const BIGRAMS: &[(&str, &str, i16)] = &[
     ("main", "quest", 8),
     ("side", "quest", 8),
     ("chữ", "as", -8),
+    ("vãi", "of", -8),
 ];
 
 /// Bảng trigram khởi tạo (prev2, prev1, raw_collision, weight) — Spec 1.3.

@@ -93,6 +93,20 @@ fn ba_muoi_mot_chuoi_phim_spec_4_1() {
 }
 
 #[test]
+fn cum_vai_o_ra_tieng_viet_con_of_van_giu_tieng_anh() {
+    for &(keys, want) in &[
+        ("cay vaix of ", "cay vãi ò "),
+        ("vaix of ", "vãi ò "),
+        ("Vaix of ", "Vãi ò "),
+        ("out of ", "out of "),
+        ("of ", "of "),
+    ] {
+        let mut e = Engine::new();
+        assert_eq!(replay(&mut e, keys), want, "phím: {keys:?}");
+    }
+}
+
+#[test]
 fn esc_nuot_phim_khi_lat_va_cho_di_khi_khong_doi() {
     // Esc hai chiều trên collision trong K: nuốt Esc (`pass = false`).
     let mut e = Engine::new();
