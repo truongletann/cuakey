@@ -115,14 +115,15 @@ impl Tray {
         d
     }
 
-    pub fn add(&self, vietnamese: bool) {
+    pub fn add(&self, vietnamese: bool) -> bool {
         // SAFETY: `data` trả về struct hợp lệ, Windows chỉ đọc trong lời gọi.
-        unsafe { Shell_NotifyIconW(NIM_ADD, &self.data(vietnamese)) };
+        unsafe { Shell_NotifyIconW(NIM_ADD, &self.data(vietnamese)) != 0 }
     }
 
-    pub fn set(&self, vietnamese: bool) {
-        // SAFETY: như `add`.
-        unsafe { Shell_NotifyIconW(NIM_MODIFY, &self.data(vietnamese)) };
+    pub fn set(&self, vietnamese: bool) -> bool {
+        let d = self.data(vietnamese);
+        // SAFETY: như `add`; nếu icon chưa được gắn hoặc bị Explorer xóa thì thử NIM_ADD lại.
+        unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) != 0 || Shell_NotifyIconW(NIM_ADD, &d) != 0 }
     }
 
     /// Thông báo bong bóng trên icon khay (vd. "Đã cập nhật lên v0.1.6").

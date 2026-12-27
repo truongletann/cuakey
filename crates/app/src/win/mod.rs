@@ -18,16 +18,18 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::CreateMutexW;
-use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
+use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, GetKeyboardLayout, ToUnicodeEx,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DefWindowProcW, DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetMessageW,
-    GetWindowThreadProcessId, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, MSG,
-    PostMessageW, PostQuitMessage, RegisterWindowMessageW, SetWindowsHookExW, TranslateMessage,
-    WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    CallNextHookEx, ChangeWindowMessageFilterEx, DefWindowProcW, DispatchMessageW,
+    EVENT_SYSTEM_FOREGROUND, GetMessageW, GetWindowThreadProcessId, HC_ACTION, KBDLLHOOKSTRUCT,
+    KillTimer, LLKHF_EXTENDED, LLKHF_INJECTED, MSG, MSGFLT_ALLOW, PostMessageW, PostQuitMessage,
+    RegisterWindowMessageW, SetTimer, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx,
+    WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_CLOSE, WM_ENDSESSION, WM_KEYDOWN,
+    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
 };
 
 use crate::apps::AppModes;
@@ -518,12 +520,47 @@ fn toggle_from_tray() {
 const CONFIRM_UNINSTALL: &str = "Gỡ cua khỏi máy?\n\nSẽ dừng cua, bỏ khởi động cùng Windows, \
 xóa cấu hình (gõ tắt, chế độ theo app) và file cua.exe. Windows sẽ hỏi quyền Admin.";
 
+const TRAY_RETRY_TIMER_ID: usize = 1;
+const TRAY_RETRY_MS: u32 = 1500;
+
 thread_local! {
     static TASKBAR_CREATED: u32 = {
         let name = wide("TaskbarCreated");
         // SAFETY: chuỗi kết thúc bằng 0, sống trong suốt lời gọi.
         unsafe { RegisterWindowMessageW(name.as_ptr()) }
     };
+    static PENDING_NOTIFY_TAG: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+fn allow_taskbar_created(hwnd: HWND) {
+    let msg = TASKBAR_CREATED.with(|m| *m);
+    if msg != 0 {
+        // SAFETY: cửa sổ chạy quyền Admin cần mở bộ lọc UIPI để nhận TaskbarCreated từ Explorer.
+        unsafe {
+            ChangeWindowMessageFilterEx(hwnd, msg, MSGFLT_ALLOW, null_mut());
+        }
+    }
+}
+
+fn flush_pending_notify(t: Tray, vietnamese: bool) {
+    let tag = PENDING_NOTIFY_TAG.with(|p| p.borrow_mut().take());
+    if let Some(tag) = tag {
+        t.notify(vietnamese, "cua", &format!("Đã tự cập nhật lên {tag}."));
+    }
+}
+
+fn flush_dirty_learning() {
+    if test_mode() {
+        return;
+    }
+    let dirty = STATE.with(|s| {
+        s.borrow_mut()
+            .as_mut()
+            .is_some_and(|st| st.engine.take_learning_dirty())
+    });
+    if dirty {
+        save_learning();
+    }
 }
 
 unsafe extern "system" fn window_proc(
@@ -576,10 +613,39 @@ unsafe extern "system" fn window_proc(
         }
         return 0;
     }
-    if msg == TASKBAR_CREATED.with(|m| *m) {
-        // Explorer khởi động lại: thêm lại icon.
+    if msg == WM_TIMER && wparam == TRAY_RETRY_TIMER_ID {
         if let Some(t) = TRAY.with(|t| *t.borrow()) {
-            t.add(vietnamese());
+            let v = vietnamese();
+            if t.add(v) {
+                // SAFETY: đã gắn được icon khay nên hủy timer retry.
+                unsafe { KillTimer(hwnd, TRAY_RETRY_TIMER_ID) };
+                flush_pending_notify(t, v);
+            }
+        }
+        return 0;
+    }
+    if msg == WM_CLOSE {
+        // Bỏ qua WM_CLOSE gửi từ ngoài để cửa sổ ẩn nhận message khay không bị hủy ngầm.
+        return 0;
+    }
+    if msg == WM_ENDSESSION {
+        if wparam != 0 {
+            flush_dirty_learning();
+            // SAFETY: Windows đang đăng xuất/tắt máy → kết thúc vòng lặp sạch sẽ.
+            unsafe { PostQuitMessage(0) };
+        }
+        return 0;
+    }
+    let taskbar_msg = TASKBAR_CREATED.with(|m| *m);
+    if taskbar_msg != 0 && msg == taskbar_msg {
+        // Explorer khởi động lại hoặc mới dựng xong taskbar sau khi đăng nhập: gắn lại icon.
+        if let Some(t) = TRAY.with(|t| *t.borrow()) {
+            let v = vietnamese();
+            if t.add(v) {
+                // SAFETY: đã gắn được icon khay nên hủy timer retry nếu còn.
+                unsafe { KillTimer(hwnd, TRAY_RETRY_TIMER_ID) };
+                flush_pending_notify(t, v);
+            }
         }
         return 0;
     }
@@ -709,9 +775,16 @@ pub fn run(
 
     let tray = Tray::create(module, Some(window_proc));
     if let Some(t) = tray {
-        t.add(true);
-        if let Some(tag) = setup::take_updated_marker() {
-            t.notify(true, "cua", &format!("Đã tự cập nhật lên {tag}."));
+        allow_taskbar_created(t.hwnd);
+        let updated_tag = setup::take_updated_marker();
+        if t.add(true) {
+            if let Some(tag) = updated_tag {
+                t.notify(true, "cua", &format!("Đã tự cập nhật lên {tag}."));
+            }
+        } else {
+            PENDING_NOTIFY_TAG.with(|p| *p.borrow_mut() = updated_tag);
+            // SAFETY: Explorer có thể chưa dựng xong taskbar lúc mới đăng nhập; thử lại tới khi xong.
+            unsafe { SetTimer(t.hwnd, TRAY_RETRY_TIMER_ID, TRAY_RETRY_MS, None) };
         }
     }
     TRAY.with(|t| *t.borrow_mut() = tray);
@@ -756,7 +829,7 @@ pub fn run(
     };
     // SAFETY: foreground_event có đúng chữ ký WINEVENTPROC và sống suốt chương trình;
     // WINEVENT_OUTOFCONTEXT gọi callback trên luồng này qua vòng lặp message bên dưới.
-    unsafe {
+    let win_event_hook = unsafe {
         SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
             EVENT_SYSTEM_FOREGROUND,
@@ -765,9 +838,24 @@ pub fn run(
             0,
             0,
             WINEVENT_OUTOFCONTEXT,
-        );
-    }
+        )
+    };
     if kb_hook.is_null() || mouse_hook.is_null() {
+        // SAFETY: gỡ các hook đã kịp cài nếu khởi tạo thất bại một phần.
+        unsafe {
+            if !win_event_hook.is_null() {
+                UnhookWinEvent(win_event_hook);
+            }
+            if !kb_hook.is_null() {
+                UnhookWindowsHookEx(kb_hook);
+            }
+            if !mouse_hook.is_null() {
+                UnhookWindowsHookEx(mouse_hook);
+            }
+        }
+        if let Some(t) = tray {
+            t.remove();
+        }
         return Err("không cài được keyboard/mouse hook".into());
     }
     // Tự cập nhật ngầm (luồng riêng, không đụng luồng hook). Bỏ qua khi gỡ lỗi / chạy test.
@@ -790,15 +878,14 @@ pub fn run(
             DispatchMessageW(&msg);
         }
     }
-    if !test_mode() {
-        let dirty = STATE.with(|s| {
-            s.borrow_mut()
-                .as_mut()
-                .is_some_and(|st| st.engine.take_learning_dirty())
-        });
-        if dirty {
-            save_learning();
+    flush_dirty_learning();
+    // SAFETY: gỡ các hook đã cài ở trên trước khi kết thúc luồng.
+    unsafe {
+        if !win_event_hook.is_null() {
+            UnhookWinEvent(win_event_hook);
         }
+        UnhookWindowsHookEx(kb_hook);
+        UnhookWindowsHookEx(mouse_hook);
     }
     if let Some(t) = tray {
         t.remove();
