@@ -1,6 +1,7 @@
 //! Phân loại phím và phát hiện Ctrl+Shift — logic thuần, không gọi API hệ điều hành.
 
 /// Mã virtual-key (giá trị theo Win32, khai báo lại để module này độc lập hệ điều hành).
+#[cfg_attr(not(windows), allow(dead_code))]
 pub mod vk {
     pub const BACK: u32 = 0x08;
     pub const TAB: u32 = 0x09;
@@ -59,6 +60,7 @@ pub struct Mods {
     pub command: bool,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn is_modifier(v: u32) -> bool {
     matches!(
         v,
@@ -67,6 +69,7 @@ pub fn is_modifier(v: u32) -> bool {
     )
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn classify(v: u32, m: Mods) -> Kind {
     if is_modifier(v) {
         return Kind::Ignore;
@@ -96,6 +99,7 @@ pub fn classify(v: u32, m: Mods) -> Kind {
 
 /// Phát hiện bấm-rồi-nhả Ctrl+Shift mà không xen phím nào khác.
 /// Nhờ vậy không đụng các phím tắt Ctrl+Shift+P/F/K… của IDE.
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Default, Debug)]
 pub struct ToggleDetector {
     ctrl: bool,
@@ -103,6 +107,7 @@ pub struct ToggleDetector {
     armed: bool,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 impl ToggleDetector {
     /// Hủy tổ hợp đang chờ (vd. Ctrl+Shift+Click trên trình duyệt/IDE không phải chuyển chế độ).
     pub fn cancel(&mut self) {

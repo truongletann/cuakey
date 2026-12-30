@@ -2,8 +2,10 @@
 
 // Không mở cửa sổ console khi chạy nền; lệnh CLI tự gắn vào console của terminal cha.
 #![cfg_attr(windows, windows_subsystem = "windows")]
+#![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 
 mod apps;
+mod common;
 mod install;
 mod keys;
 mod update;
@@ -106,6 +108,7 @@ fn parse() -> Result<Cmd, lexopt::Error> {
     })
 }
 
+#[cfg(windows)]
 const ASK_INSTALL: &str = "Cài cua vào máy?\n\n\
 • Có: cài để cua tự chạy mỗi lần mở máy và gõ được trong ứng dụng chạy quyền Admin \
 (Windows sẽ hỏi quyền Admin một lần).\n\
@@ -161,22 +164,14 @@ fn main() -> ExitCode {
 
 #[cfg(windows)]
 fn load_config() -> Result<cua_core::Config, String> {
-    let path = win::setup::config_dir()?.join("config.toml");
-    match std::fs::read_to_string(&path) {
-        Ok(text) => cua_core::Config::parse(&text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(cua_core::Config::default()),
-        Err(e) => Err(format!("không đọc được {}: {e}", path.display())),
-    }
+    common::load_config(&win::setup::config_dir()?)
 }
 
 /// Lựa chọn Anh/Việt theo app đã lưu từ lần chạy trước. File hỏng thì bỏ qua (tự ghi lại sau).
 #[cfg(windows)]
 fn load_saved_apps() -> std::collections::HashMap<String, bool> {
-    win::apps_file()
-        .ok()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|t| cua_core::Config::parse(&t).ok())
-        .map(|c| c.apps)
+    win::setup::config_dir()
+        .map(|d| common::load_saved_apps(&d))
         .unwrap_or_default()
 }
 
@@ -221,28 +216,7 @@ fn update(check: bool, notify: bool) -> Result<(), String> {
 
 #[cfg(windows)]
 fn learn(clear: bool) -> Result<(), String> {
-    let path = win::learn_file()?;
-    if clear {
-        match std::fs::remove_file(&path) {
-            Ok(()) => println!("Đã xóa hồ sơ học: {}", path.display()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                println!("Chưa có hồ sơ học ({})", path.display());
-            }
-            Err(e) => return Err(format!("không xóa được {}: {e}", path.display())),
-        }
-        return Ok(());
-    }
-    match std::fs::read_to_string(&path) {
-        Ok(text) => {
-            println!("Hồ sơ học ({}):\n{text}", path.display());
-            Ok(())
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            println!("Chưa có hồ sơ học ({}).", path.display());
-            Ok(())
-        }
-        Err(e) => Err(format!("không đọc được {}: {e}", path.display())),
-    }
+    common::learn_cmd(&win::learn_file()?, clear)
 }
 
 #[cfg(not(windows))]

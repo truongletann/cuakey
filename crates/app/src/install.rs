@@ -1,8 +1,10 @@
 //! Nội dung đăng ký khởi động cùng Windows (Task Scheduler) — logic thuần.
 
 /// Tên task trong Task Scheduler.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const TASK_NAME: &str = "cua";
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -12,6 +14,7 @@ fn xml_escape(s: &str) -> String {
 
 /// XML task: chạy `exe` khi `user` đăng nhập, quyền cao nhất (gõ được trong app chạy Admin),
 /// không dừng khi chạy pin, không giới hạn thời gian chạy.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn task_xml(exe: &str, user: &str) -> String {
     let exe = xml_escape(exe);
     let user = xml_escape(user);
@@ -45,6 +48,7 @@ pub fn task_xml(exe: &str, user: &str) -> String {
     )
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn same_dir(a: &str, b: &str) -> bool {
     a.trim()
         .trim_end_matches('\\')
@@ -52,6 +56,7 @@ fn same_dir(a: &str, b: &str) -> bool {
 }
 
 /// PATH sau khi thêm `dir` (None nếu đã có sẵn, không cần ghi lại).
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn path_with(path: &str, dir: &str) -> Option<String> {
     if path.split(';').any(|p| same_dir(p, dir)) {
         return None;
@@ -65,6 +70,7 @@ pub fn path_with(path: &str, dir: &str) -> Option<String> {
 }
 
 /// PATH sau khi bỏ `dir` (None nếu vốn không có).
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn path_without(path: &str, dir: &str) -> Option<String> {
     let parts: Vec<&str> = path.split(';').collect();
     let kept: Vec<&str> = parts

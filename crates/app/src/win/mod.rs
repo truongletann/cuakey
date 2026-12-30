@@ -33,6 +33,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::apps::AppModes;
+use crate::common::{test_mode, today_ymd};
 use crate::keys::{self, Kind, Mods, ToggleDetector, vk};
 use inject::{MAGIC, Original};
 use tray::{
@@ -653,12 +654,6 @@ unsafe extern "system" fn window_proc(
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
-/// Chỉ bản debug: `CUA_TEST_INJECTED=1` cho hook xử lý cả phím giả lập (để script test
-/// gõ tự động), dùng mutex riêng nên chạy song song được với bản đang dùng.
-fn test_mode() -> bool {
-    cfg!(debug_assertions) && std::env::var_os("CUA_TEST_INJECTED").is_some()
-}
-
 /// Chỉ cho chạy 1 bản: 2 hook cùng lúc sẽ bỏ dấu 2 lần.
 fn single_instance() -> bool {
     let name = wide(if test_mode() {
@@ -671,11 +666,6 @@ fn single_instance() -> bool {
         CreateMutexW(null_mut(), 0, name.as_ptr());
         GetLastError() != ERROR_ALREADY_EXISTS
     }
-}
-
-/// Đường dẫn file lưu lựa chọn Anh/Việt theo app (tự ghi, tách khỏi config người dùng viết tay).
-pub fn apps_file() -> Result<std::path::PathBuf, String> {
-    Ok(setup::config_dir()?.join("apps.toml"))
 }
 
 /// Đường dẫn file lưu hồ sơ học cá nhân (`learn.tsv`).
@@ -694,24 +684,6 @@ pub fn open_config_dir() -> Result<(), String> {
     Ok(())
 }
 
-/// Ngày hiện tại dạng `YYYY-MM-DD` (UTC, không cần thêm crate ngoài).
-fn today_ymd() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let z = (secs / 86_400) as i64 + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = y + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02}")
-}
-
 fn save_learning() {
     if test_mode() {
         return;
@@ -723,15 +695,7 @@ fn save_learning() {
     }) else {
         return;
     };
-    let result = learn_file().and_then(|path| {
-        let dir = path.parent().ok_or("đường dẫn lạ")?;
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        let tmp = dir.join("learn.tsv.tmp");
-        std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
-        // Trên Windows rename đè file đang có có thể lỗi nếu file đích tồn tại; xóa rồi đổi tên.
-        let _ = std::fs::remove_file(&path);
-        std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
-    });
+    let result = setup::config_dir().and_then(|dir| crate::common::save_learning(&dir, &text));
     if let Err(e) = result {
         eprintln!("không lưu được hồ sơ học: {e}");
     }
@@ -741,18 +705,11 @@ fn save_apps() {
     if test_mode() {
         return;
     }
-    let Some(text) = STATE.with(|s| {
-        s.borrow()
-            .as_ref()
-            .map(|st| cua_core::Config::write_apps(st.apps.remembered()))
-    }) else {
+    let Some(apps) = STATE.with(|s| s.borrow().as_ref().map(|st| st.apps.remembered().clone()))
+    else {
         return;
     };
-    let result = apps_file().and_then(|path| {
-        let dir = path.parent().ok_or("đường dẫn lạ")?;
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        std::fs::write(&path, text).map_err(|e| e.to_string())
-    });
+    let result = setup::config_dir().and_then(|dir| crate::common::save_apps(&dir, &apps));
     if let Err(e) = result {
         eprintln!("không lưu được chế độ theo app: {e}");
     }
