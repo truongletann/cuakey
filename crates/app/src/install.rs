@@ -107,6 +107,7 @@ pub fn launch_agent_plist(exe: &str) -> String {
     <key>SuccessfulExit</key><false/>
   </dict>
   <key>ProcessType</key><string>Interactive</string>
+  <key>AbandonProcessGroup</key><true/>
 </dict>
 </plist>
 "#
@@ -196,6 +197,7 @@ mod tests {
         assert!(plist.contains("<key>RunAtLoad</key><true/>"));
         assert!(plist.contains("<key>SuccessfulExit</key><false/>"));
         assert!(plist.contains("<key>ProcessType</key><string>Interactive</string>"));
+        assert!(plist.contains("<key>AbandonProcessGroup</key><true/>"));
 
         let info = info_plist("0.2.2");
         assert!(info.contains("com.truongletann.cuakey"));

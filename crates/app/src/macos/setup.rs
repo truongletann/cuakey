@@ -4,6 +4,7 @@ use std::fs::{DirBuilder, File, OpenOptions, Permissions};
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt, symlink};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -200,7 +201,11 @@ fn stop_others(parent: &[u32]) {
         push_pid(pid);
     }
 
-    if let Ok(out) = Command::new("/usr/bin/pgrep").args(["-x", "cua"]).output()
+    // SAFETY: `getuid` không có tiền điều kiện.
+    let uid = unsafe { ffi::getuid() }.to_string();
+    if let Ok(out) = Command::new("/usr/bin/pgrep")
+        .args(["-u", &uid, "-x", "cua"])
+        .output()
         && out.status.success()
     {
         let stdout = String::from_utf8_lossy(&out.stdout);
@@ -351,21 +356,25 @@ pub fn open_accessibility_settings() {
     let _ = Command::new("/usr/bin/open").arg(ACCESSIBILITY_URL).spawn();
 }
 
-/// Từ Menu Bar: chạy `cua update --notify` ở tiến trình riêng để không chặn luồng chính AppKit.
+/// Từ Menu Bar: chạy `cua update --notify` ở tiến trình riêng (nhóm tiến trình mới để không bị
+/// `launchctl bootout` dừng giữa chừng khi LaunchAgent cũ bị gỡ).
 pub fn spawn_update() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     Command::new(exe)
         .args(["update", "--notify"])
+        .process_group(0)
         .spawn()
         .map(|_| ())
         .map_err(|e| e.to_string())
 }
 
-/// Từ Menu Bar: chạy `cua uninstall --all --notify` ở tiến trình riêng.
+/// Từ Menu Bar: chạy `cua uninstall --all --notify` ở tiến trình riêng (nhóm tiến trình mới để
+/// không bị `launchctl bootout` dừng giữa chừng).
 pub fn spawn_uninstall_all() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     Command::new(exe)
         .args(["uninstall", "--all", "--notify"])
+        .process_group(0)
         .spawn()
         .map(|_| ())
         .map_err(|e| e.to_string())
