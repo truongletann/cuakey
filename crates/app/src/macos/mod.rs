@@ -413,7 +413,9 @@ fn enqueue_apps(apps: HashMap<String, bool>) {
         return;
     }
     SAVE_WORKER.with(|w| {
-        if let Some(worker) = w.borrow().as_ref() {
+        if let Ok(w) = w.try_borrow()
+            && let Some(worker) = w.as_ref()
+        {
             worker.send_apps(apps);
         }
     });
@@ -424,7 +426,9 @@ fn enqueue_learn(text: String) {
         return;
     }
     SAVE_WORKER.with(|w| {
-        if let Some(worker) = w.borrow().as_ref() {
+        if let Ok(w) = w.try_borrow()
+            && let Some(worker) = w.as_ref()
+        {
             worker.send_learn(text);
         }
     });
@@ -435,7 +439,7 @@ fn flush_dirty_learning() {
         return;
     }
     let pending = STATE.with(|s| {
-        let mut s = s.borrow_mut();
+        let mut s = s.try_borrow_mut().ok()?;
         let st = s.as_mut()?;
         if st.engine.take_learning_dirty() {
             st.engine.export_learning_tsv()
@@ -450,14 +454,16 @@ fn flush_dirty_learning() {
 
 fn set_tray_state(state: TrayState) {
     TRAY.with(|t| {
-        if let Some(tray) = t.borrow().as_ref() {
+        if let Ok(t) = t.try_borrow()
+            && let Some(tray) = t.as_ref()
+        {
             tray.set_state(state);
         }
     });
 }
 
 fn update_tray_mode(vietnamese: bool) {
-    let tap_active = EVENT_TAP.with(|t| t.borrow().is_some());
+    let tap_active = EVENT_TAP.with(|t| t.try_borrow().is_ok_and(|g| g.is_some()));
     if tap_active {
         set_tray_state(TrayState::Mode(vietnamese));
     }
@@ -465,33 +471,50 @@ fn update_tray_mode(vietnamese: bool) {
 
 fn reenable_tap() {
     EVENT_TAP.with(|t| {
-        if let Some(tap) = t.borrow().as_ref() {
+        if let Ok(t) = t.try_borrow()
+            && let Some(tap) = t.as_ref()
+        {
             tap.enable();
         }
     });
 }
 
 fn try_attach_tap() -> bool {
-    if EVENT_TAP.with(|t| t.borrow().is_some()) {
+    if EVENT_TAP.with(|t| t.try_borrow().is_ok_and(|g| g.is_some())) {
         return true;
     }
     let Some(tap) = EventTap::attach() else {
         return false;
     };
-    EVENT_TAP.with(|t| *t.borrow_mut() = Some(tap));
-    true
+    let replaced = EVENT_TAP.with(|t| {
+        if let Ok(mut g) = t.try_borrow_mut() {
+            Ok(g.replace(tap))
+        } else {
+            Err(tap)
+        }
+    });
+    match replaced {
+        Ok(old) => {
+            drop(old);
+            true
+        }
+        Err(unused) => {
+            drop(unused);
+            false
+        }
+    }
 }
 
 fn sync_foreground_and_tray() {
     let vietnamese = STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        let Some(st) = s.as_mut() else {
-            return true;
-        };
+        let mut s = s.try_borrow_mut().ok()?;
+        let st = s.as_mut()?;
         let _ = st.follow_foreground();
-        st.vietnamese
+        Some(st.vietnamese)
     });
-    set_tray_state(TrayState::Mode(vietnamese));
+    if let Some(v) = vietnamese {
+        set_tray_state(TrayState::Mode(v));
+    }
 }
 
 /// Đọc ký tự Unicode đơn sinh ra bởi sự kiện phím theo layout bàn phím hiện hành của macOS.
@@ -696,6 +719,7 @@ unsafe extern "C" fn tap_callback(
                     println!("== CGEventTap bị tắt ({event_type:#x}) → tự bật lại");
                 }
                 st.invalidate();
+                st.toggle.cancel();
                 st.esc_swallowed = false;
             }
         });
@@ -888,9 +912,13 @@ unsafe extern "C" fn on_perm_poll_timer(_timer: CFRunLoopTimerRef, _info: *mut c
     if !try_attach_tap() {
         return;
     }
-    PERM_TIMER.with(|t| *t.borrow_mut() = None);
+    let timer = PERM_TIMER.with(|t| t.try_borrow_mut().ok().and_then(|mut g| g.take()));
+    drop(timer);
     sync_foreground_and_tray();
-    let debug = STATE.with(|s| s.borrow().as_ref().is_some_and(|st| st.debug));
+    let debug = STATE.with(|s| {
+        s.try_borrow()
+            .is_ok_and(|g| g.as_ref().is_some_and(|st| st.debug))
+    });
     if debug {
         println!(
             "cua --debug: đã được cấp quyền Accessibility và gắn CGEventTap. Cmd+Shift chuyển Anh/Việt."
@@ -969,17 +997,25 @@ fn observe_will_terminate(app: Id) {
 }
 
 fn shutdown_cleanup(drop_tray: bool) {
-    SIGNAL_TIMER.with(|t| *t.borrow_mut() = None);
-    PERM_TIMER.with(|t| *t.borrow_mut() = None);
-    EVENT_TAP.with(|t| *t.borrow_mut() = None);
+    let sig_timer = SIGNAL_TIMER.with(|t| t.try_borrow_mut().ok().and_then(|mut g| g.take()));
+    drop(sig_timer);
+
+    let perm_timer = PERM_TIMER.with(|t| t.try_borrow_mut().ok().and_then(|mut g| g.take()));
+    drop(perm_timer);
+
+    let event_tap = EVENT_TAP.with(|t| t.try_borrow_mut().ok().and_then(|mut g| g.take()));
+    drop(event_tap);
+
     flush_dirty_learning();
-    SAVE_WORKER.with(|w| {
-        if let Some(worker) = w.borrow_mut().take() {
-            worker.flush_and_stop();
-        }
-    });
+
+    let worker = SAVE_WORKER.with(|w| w.try_borrow_mut().ok().and_then(|mut g| g.take()));
+    if let Some(worker) = worker {
+        worker.flush_and_stop();
+    }
+
     if drop_tray {
-        TRAY.with(|t| *t.borrow_mut() = None);
+        let tray = TRAY.with(|t| t.try_borrow_mut().ok().and_then(|mut g| g.take()));
+        drop(tray);
     }
 }
 
@@ -1001,7 +1037,9 @@ fn request_quit() {
 fn on_update_available(tag: String) {
     dispatch_main(Box::new(move || {
         TRAY.with(|t| {
-            if let Some(tray) = t.borrow().as_ref() {
+            if let Ok(t) = t.try_borrow()
+                && let Some(tray) = t.as_ref()
+            {
                 tray.set_available_update(Some(&tag));
             }
         });
@@ -1016,7 +1054,7 @@ fn on_tray_action(action: TrayAction) {
     match action {
         TrayAction::Toggle => {
             let v = STATE.with(|s| {
-                let mut s = s.borrow_mut();
+                let mut s = s.try_borrow_mut().ok()?;
                 let st = s.as_mut()?;
                 let _ = st.follow_foreground();
                 let v = !st.vietnamese;
@@ -1108,9 +1146,12 @@ pub fn run(
         let _ = ffi::signal(ffi::SIGINT, on_posix_signal);
     }
     let sig_timer = RunLoopTimer::start(SIGNAL_POLL_SECS, on_signal_poll_timer);
-    SIGNAL_TIMER.with(|t| *t.borrow_mut() = sig_timer);
+    let old_sig = SIGNAL_TIMER.with(|t| std::mem::replace(&mut *t.borrow_mut(), sig_timer));
+    drop(old_sig);
 
-    SAVE_WORKER.with(|w| *w.borrow_mut() = Some(SaveWorker::start(cfg_dir)));
+    let worker = SaveWorker::start(cfg_dir);
+    let old_worker = SAVE_WORKER.with(|w| w.borrow_mut().replace(worker));
+    drop(old_worker);
 
     let mut engine = Engine::new();
     engine.set_macros(config.macros);
@@ -1146,7 +1187,8 @@ pub fn run(
     });
 
     let tray = Tray::create(setup::is_installed_copy(), on_tray_action);
-    TRAY.with(|t| *t.borrow_mut() = tray);
+    let old_tray = TRAY.with(|t| std::mem::replace(&mut *t.borrow_mut(), tray));
+    drop(old_tray);
 
     foreground::observe_activation(on_app_activated);
 
@@ -1168,7 +1210,8 @@ pub fn run(
             );
         }
         let perm_timer = RunLoopTimer::start(PERM_POLL_SECS, on_perm_poll_timer);
-        PERM_TIMER.with(|t| *t.borrow_mut() = perm_timer);
+        let old_perm = PERM_TIMER.with(|t| std::mem::replace(&mut *t.borrow_mut(), perm_timer));
+        drop(old_perm);
     }
 
     // Chỉ kiểm tra và thông báo ở nền (không tự cài); bỏ qua khi gỡ lỗi / chạy test.
