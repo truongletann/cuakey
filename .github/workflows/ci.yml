@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Run workspace tests
+        run: cargo test --workspace
+
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Run workspace tests
+        run: cargo test --workspace
+
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Build release binary
+        run: cargo build --release -p cua --target-dir target/dist
+
+  macos:
+    name: macOS (Universal)
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Add Apple targets
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Run workspace tests
+        run: cargo test --workspace
+
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Build release (aarch64-apple-darwin)
+        run: cargo build --release -p cua --target aarch64-apple-darwin --target-dir target/dist
+
+      - name: Build release (x86_64-apple-darwin)
+        run: cargo build --release -p cua --target x86_64-apple-darwin --target-dir target/dist
+
+      - name: Combine universal binary and enforce 2 MiB size cap
+        shell: bash
+        run: |
+          set -euo pipefail
+          lipo -create \
+            target/dist/aarch64-apple-darwin/release/cua \
+            target/dist/x86_64-apple-darwin/release/cua \
+            -output target/dist/cua-macos-universal
+          arm_size=$(stat -f%z target/dist/aarch64-apple-darwin/release/cua)
+          x86_size=$(stat -f%z target/dist/x86_64-apple-darwin/release/cua)
+          uni_size=$(stat -f%z target/dist/cua-macos-universal)
+          echo "aarch64 slice: ${arm_size} bytes"
+          echo "x86_64 slice:  ${x86_size} bytes"
+          echo "universal:     ${uni_size} bytes (cap: 2097152 bytes / 2 MiB)"
+          if [ "$uni_size" -gt 2097152 ]; then
+            echo "::error::cua-macos-universal exceeds 2 MiB hard cap (${uni_size} > 2097152 bytes)"
+            exit 1
+          fi
+
+      - name: Upload macOS universal binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: cua-macos-universal
+          path: target/dist/cua-macos-universal
