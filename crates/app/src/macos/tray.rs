@@ -238,6 +238,7 @@ impl Tray {
     }
 
     /// Dựng và bật `NSMenu` ngay dưới biểu tượng Menu Bar.
+    #[allow(dead_code)]
     pub fn show_menu(&self) {
         popup_menu();
     }

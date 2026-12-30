@@ -4,7 +4,12 @@
 //! (không bao giờ gọi `objc_msgSend` dạng variadic) để đúng ABI trên cả `aarch64-apple-darwin`
 //! và `x86_64-apple-darwin`.
 
-#![allow(dead_code, non_camel_case_types, non_upper_case_globals)]
+#![allow(
+    dead_code,
+    non_camel_case_types,
+    non_upper_case_globals,
+    clippy::upper_case_acronyms
+)]
 
 use std::ffi::{CStr, c_char, c_void};
 use std::mem::{ManuallyDrop, transmute};
