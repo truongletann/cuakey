@@ -2,8 +2,10 @@
 
 use std::collections::HashMap;
 
-/// Ứng dụng mặc định gõ tiếng Anh (terminal, IDE). Tên file thực thi, chữ thường.
+/// Ứng dụng mặc định gõ tiếng Anh (terminal, IDE). Tên file thực thi (Windows) hoặc
+/// Bundle ID (macOS), chữ thường.
 const ENGLISH_BY_DEFAULT: &[&str] = &[
+    // Windows
     "code.exe",
     "code - insiders.exe",
     "cursor.exe",
@@ -27,12 +29,41 @@ const ENGLISH_BY_DEFAULT: &[&str] = &[
     "alacritty.exe",
     "wezterm-gui.exe",
     "mintty.exe",
+    // macOS
+    "com.microsoft.vscode",
+    "com.microsoft.vscodeinsiders",
+    "com.todesktop.230313mzl4w4u92",
+    "com.exafunction.windsurf",
+    "dev.zed.zed",
+    "com.sublimetext.3",
+    "com.sublimetext.4",
+    "com.apple.dt.xcode",
+    "com.jetbrains.intellij",
+    "com.jetbrains.intellij.ce",
+    "com.jetbrains.pycharm",
+    "com.jetbrains.pycharm.ce",
+    "com.jetbrains.goland",
+    "com.jetbrains.webstorm",
+    "com.jetbrains.clion",
+    "com.jetbrains.rider",
+    "com.jetbrains.rustrover",
+    "com.jetbrains.datagrip",
+    "com.jetbrains.phpstorm",
+    "com.apple.terminal",
+    "com.googlecode.iterm2",
+    "dev.warp.warp-stable",
+    "com.mitchellh.ghostty",
+    "org.alacritty",
+    "com.github.wez.wezterm",
+    "net.kovidgoyal.kitty",
+    "co.zeit.hyper",
 ];
 
 /// App có ô gợi ý tự hoàn thành bôi đen chữ (thanh địa chỉ trình duyệt, Excel): cần gõ ký tự
 /// giả trước khi xóa. App khác không cần — ký tự giả còn có thể bị chặn (ô `maxlength` đầy)
 /// làm Backspace thừa xóa mất 1 chữ.
 const AUTOCOMPLETE_APPS: &[&str] = &[
+    // Windows
     "chrome.exe",
     "msedge.exe",
     "brave.exe",
@@ -41,10 +72,32 @@ const AUTOCOMPLETE_APPS: &[&str] = &[
     "vivaldi.exe",
     "arc.exe",
     "excel.exe",
+    // macOS
+    "com.google.chrome",
+    "com.google.chrome.canary",
+    "com.apple.safari",
+    "com.microsoft.edgemac",
+    "com.brave.browser",
+    "org.mozilla.firefox",
+    "com.operasoftware.opera",
+    "com.vivaldi.vivaldi",
+    "company.thebrowser.browser",
+    "app.zen-browser.zen",
+    "com.microsoft.excel",
 ];
+
+/// Danh sách app AppKit native trên macOS đã xác minh đọc/sửa an toàn vùng UTF-16 qua
+/// Accessibility API (dùng cho `Esc` sau Space theo `VerifiedRange`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const VERIFIED_RANGE_APPS: &[&str] = &["com.apple.textedit", "com.apple.notes", "com.apple.mail"];
 
 pub fn needs_autocomplete_breaker(app: &str) -> bool {
     AUTOCOMPLETE_APPS.contains(&app.to_lowercase().as_str())
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn is_verified_range_app(app: &str) -> bool {
+    VERIFIED_RANGE_APPS.contains(&app.to_lowercase().as_str())
 }
 
 #[derive(Default, Debug)]
@@ -146,5 +199,25 @@ mod tests {
     fn cau_hinh_ghi_de_mac_dinh() {
         let m = AppModes::new(HashMap::from([("Code.exe".to_string(), true)]));
         assert!(m.mode_for("code.exe"));
+    }
+
+    #[test]
+    fn macos_bundle_id_mac_dinh_va_breaker() {
+        let m = AppModes::default();
+        assert!(!m.mode_for("com.microsoft.VSCode"));
+        assert!(!m.mode_for("com.apple.Terminal"));
+        assert!(!m.mode_for("com.googlecode.iterm2"));
+        assert!(!m.mode_for("com.apple.dt.Xcode"));
+        assert!(m.mode_for("com.google.Chrome"));
+        assert!(m.mode_for("com.apple.TextEdit"));
+
+        assert!(needs_autocomplete_breaker("com.apple.Safari"));
+        assert!(needs_autocomplete_breaker("company.thebrowser.Browser"));
+        assert!(!needs_autocomplete_breaker("com.apple.spotlight"));
+
+        assert!(is_verified_range_app("com.apple.TextEdit"));
+        assert!(is_verified_range_app("com.apple.Notes"));
+        assert!(is_verified_range_app("com.apple.mail"));
+        assert!(!is_verified_range_app("com.google.Chrome"));
     }
 }

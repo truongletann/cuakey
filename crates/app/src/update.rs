@@ -6,6 +6,14 @@ use ed25519_compact::{PublicKey, Signature};
 /// Repo phát hành trên GitHub.
 pub const REPO: &str = "truongletann/cuakey";
 
+/// Tên file phát hành theo hệ điều hành trên GitHub Releases.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub const RELEASE_ASSET: &str = if cfg!(windows) {
+    "cua.exe"
+} else {
+    "cua-macos-universal"
+};
+
 /// Khóa công khai ed25519 của người phát hành (khóa bí mật giữ ngoài repo, xem
 /// `cua-release keygen`). Chỉ bản `cua.exe` có chữ ký khớp khóa này mới được cài.
 const PUBLIC_KEY: [u8; 32] = [
@@ -34,6 +42,40 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 pub fn tag_from_location(location: &str) -> Option<&str> {
     let tag = location.trim().rsplit_once("/releases/tag/")?.1;
     parse_version(tag).map(|_| tag)
+}
+
+/// Đọc mã trạng thái HTTP và header `Location` (không phân biệt hoa/thường) từ đầu ra header
+/// của `curl`. Nếu đi qua proxy hoặc có nhiều phản hồi nối tiếp, lấy block cuối cùng bắt đầu
+/// bằng `HTTP/`. Đầu vào lỗi trả về `(0, None)`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn parse_curl_headers(raw: &str) -> (u32, Option<String>) {
+    let normalized = raw.replace("\r\n", "\n");
+    let Some(block) = normalized
+        .split("\n\n")
+        .map(str::trim_start)
+        .filter(|b| b.starts_with("HTTP/"))
+        .last()
+    else {
+        return (0, None);
+    };
+    let mut lines = block.lines();
+    let Some(status) = lines
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<u32>().ok())
+    else {
+        return (0, None);
+    };
+    let location = lines.find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        if name.trim().eq_ignore_ascii_case("location") {
+            let v = value.trim();
+            (!v.is_empty()).then(|| v.to_string())
+        } else {
+            None
+        }
+    });
+    (status, location)
 }
 
 fn verify_with(key: &[u8; 32], data: &[u8], sig: &[u8]) -> bool {
@@ -93,5 +135,38 @@ mod tests {
         assert!(!verify_with(&key, data, &bad[..10]));
         // Khóa thật của cua không nhận chữ ký của khóa thử.
         assert!(!verify(data, sig.as_ref()));
+    }
+
+    #[test]
+    fn doc_header_curl_http2_va_proxy() {
+        let h2 = "HTTP/2 302 \r\nlocation: https://github.com/truongletann/cuakey/releases/tag/v0.3.0\r\ncontent-length: 0\r\n\r\n";
+        assert_eq!(
+            parse_curl_headers(h2),
+            (
+                302,
+                Some("https://github.com/truongletann/cuakey/releases/tag/v0.3.0".to_string())
+            )
+        );
+
+        let proxy = "HTTP/1.1 200 Connection established\r\n\r\nHTTP/2 302 \r\nlocation: https://github.com/truongletann/cuakey/releases/tag/v0.3.0\r\n\r\n";
+        assert_eq!(
+            parse_curl_headers(proxy),
+            (
+                302,
+                Some("https://github.com/truongletann/cuakey/releases/tag/v0.3.0".to_string())
+            )
+        );
+
+        let ok = "HTTP/1.1 200 OK\nContent-Length: 10\n\n";
+        assert_eq!(parse_curl_headers(ok), (200, None));
+
+        assert_eq!(parse_curl_headers(""), (0, None));
+        assert_eq!(parse_curl_headers("not http at all"), (0, None));
+        assert_eq!(parse_curl_headers("HTTP/1.1 badstatus\n"), (0, None));
+
+        #[cfg(windows)]
+        assert_eq!(RELEASE_ASSET, "cua.exe");
+        #[cfg(not(windows))]
+        assert_eq!(RELEASE_ASSET, "cua-macos-universal");
     }
 }
