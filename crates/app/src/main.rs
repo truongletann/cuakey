@@ -2,16 +2,21 @@
 
 // Không mở cửa sổ console khi chạy nền; lệnh CLI tự gắn vào console của terminal cha.
 #![cfg_attr(windows, windows_subsystem = "windows")]
+#![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 
 mod apps;
+mod common;
 mod install;
 mod keys;
+#[cfg(target_os = "macos")]
+mod macos;
 mod update;
 #[cfg(windows)]
 mod win;
 
 use std::process::ExitCode;
 
+#[cfg(not(target_os = "macos"))]
 const HELP: &str = "\
 CuaKey (`cua`) — bộ gõ Telex song ngữ Việt–Anh cho lập trình viên
 
@@ -28,6 +33,25 @@ Cách dùng:
   cua --version
 
 Cấu hình (tùy chọn): %APPDATA%\\cua\\config.toml
+";
+
+#[cfg(target_os = "macos")]
+const HELP: &str = "\
+CuaKey (`cua`) — bộ gõ Telex song ngữ Việt–Anh cho lập trình viên (macOS)
+
+Cách dùng:
+  cua                    chạy bộ gõ (icon V/E trên Menu Bar, Cmd+Shift chuyển Anh/Việt)
+  cua --debug            chạy và in phím bắt được, bộ đệm, số Backspace gửi đi
+  cua learn              xem hồ sơ học cá nhân (~/Library/Application Support/cua/learn.tsv)
+  cua learn --clear      xóa sạch hồ sơ học cá nhân
+  cua install            cài ~/Applications/CuaKey.app và chạy cùng macOS (LaunchAgent)
+  cua uninstall          gỡ khởi động cùng macOS, dừng cua
+  cua uninstall --all    như trên + xóa cấu hình, symlink và CuaKey.app
+  cua update             tải bản mới từ GitHub, kiểm chữ ký rồi cài
+  cua update --check     chỉ kiểm tra có bản mới không
+  cua --version
+
+Cấu hình (tùy chọn): ~/Library/Application Support/cua/config.toml
 ";
 
 /// Cờ ẩn cho install/uninstall (dùng khi cua tự gọi lại chính nó).
@@ -106,6 +130,7 @@ fn parse() -> Result<Cmd, lexopt::Error> {
     })
 }
 
+#[cfg(windows)]
 const ASK_INSTALL: &str = "Cài cua vào máy?\n\n\
 • Có: cài để cua tự chạy mỗi lần mở máy và gõ được trong ứng dụng chạy quyền Admin \
 (Windows sẽ hỏi quyền Admin một lần).\n\
@@ -114,7 +139,9 @@ const ASK_INSTALL: &str = "Cài cua vào máy?\n\n\
 fn main() -> ExitCode {
     #[cfg(windows)]
     let has_console = win::attach_console();
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    let has_console = macos::is_tty();
+    #[cfg(not(any(windows, target_os = "macos")))]
     let has_console = true;
 
     let cmd = match parse() {
@@ -161,22 +188,14 @@ fn main() -> ExitCode {
 
 #[cfg(windows)]
 fn load_config() -> Result<cua_core::Config, String> {
-    let path = win::setup::config_dir()?.join("config.toml");
-    match std::fs::read_to_string(&path) {
-        Ok(text) => cua_core::Config::parse(&text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(cua_core::Config::default()),
-        Err(e) => Err(format!("không đọc được {}: {e}", path.display())),
-    }
+    common::load_config(&win::setup::config_dir()?)
 }
 
 /// Lựa chọn Anh/Việt theo app đã lưu từ lần chạy trước. File hỏng thì bỏ qua (tự ghi lại sau).
 #[cfg(windows)]
 fn load_saved_apps() -> std::collections::HashMap<String, bool> {
-    win::apps_file()
-        .ok()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|t| cua_core::Config::parse(&t).ok())
-        .map(|c| c.apps)
+    win::setup::config_dir()
+        .map(|d| common::load_saved_apps(&d))
         .unwrap_or_default()
 }
 
@@ -221,59 +240,95 @@ fn update(check: bool, notify: bool) -> Result<(), String> {
 
 #[cfg(windows)]
 fn learn(clear: bool) -> Result<(), String> {
-    let path = win::learn_file()?;
-    if clear {
-        match std::fs::remove_file(&path) {
-            Ok(()) => println!("Đã xóa hồ sơ học: {}", path.display()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                println!("Chưa có hồ sơ học ({})", path.display());
-            }
-            Err(e) => return Err(format!("không xóa được {}: {e}", path.display())),
-        }
-        return Ok(());
-    }
-    match std::fs::read_to_string(&path) {
-        Ok(text) => {
-            println!("Hồ sơ học ({}):\n{text}", path.display());
-            Ok(())
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            println!("Chưa có hồ sơ học ({}).", path.display());
-            Ok(())
-        }
-        Err(e) => Err(format!("không đọc được {}: {e}", path.display())),
-    }
+    common::learn_cmd(&win::learn_file()?, clear)
 }
 
-#[cfg(not(windows))]
-fn learn(_clear: bool) -> Result<(), String> {
-    Err("cua v1 chỉ hỗ trợ Windows".into())
+#[cfg(target_os = "macos")]
+fn load_config() -> Result<cua_core::Config, String> {
+    common::load_config(&macos::setup::config_dir()?)
 }
 
-#[cfg(not(windows))]
-fn update(_check: bool, _notify: bool) -> Result<(), String> {
-    run(false)
+/// Lựa chọn Anh/Việt theo app đã lưu từ lần chạy trước. File hỏng thì bỏ qua (tự ghi lại sau).
+#[cfg(target_os = "macos")]
+fn load_saved_apps() -> std::collections::HashMap<String, bool> {
+    macos::setup::config_dir()
+        .map(|d| common::load_saved_apps(&d))
+        .unwrap_or_default()
 }
 
-#[cfg(not(windows))]
-fn run(_debug: bool) -> Result<(), String> {
-    Err("cua v1 chỉ hỗ trợ Windows".into())
+#[cfg(target_os = "macos")]
+fn run(debug: bool) -> Result<(), String> {
+    macos::run(debug, load_config()?, load_saved_apps())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn offer_install() -> bool {
     false
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn show_error(e: &str) {
+    macos::setup::message(&format!("Lỗi: {e}"), true);
+}
+
+#[cfg(target_os = "macos")]
+fn install(s: Setup) -> Result<(), String> {
+    macos::setup::install(macos::setup::Opts {
+        notify: s.notify,
+        parent: s.parent,
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn uninstall(all: bool, s: Setup) -> Result<(), String> {
+    macos::setup::uninstall(
+        all,
+        macos::setup::Opts {
+            notify: s.notify,
+            parent: s.parent,
+        },
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn update(check: bool, notify: bool) -> Result<(), String> {
+    macos::setup::update(check, notify)
+}
+
+#[cfg(target_os = "macos")]
+fn learn(clear: bool) -> Result<(), String> {
+    common::learn_cmd(&macos::learn_file()?, clear)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn learn(_clear: bool) -> Result<(), String> {
+    Err("cua chỉ hỗ trợ Windows và macOS".into())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn update(_check: bool, _notify: bool) -> Result<(), String> {
+    run(false)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn run(_debug: bool) -> Result<(), String> {
+    Err("cua chỉ hỗ trợ Windows và macOS".into())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn offer_install() -> bool {
+    false
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn show_error(_e: &str) {}
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn install(_s: Setup) -> Result<(), String> {
     run(false)
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn uninstall(_all: bool, _s: Setup) -> Result<(), String> {
     run(false)
 }

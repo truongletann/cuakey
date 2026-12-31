@@ -15,6 +15,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::wide;
+use crate::common::current_version;
 use crate::install::{TASK_NAME, task_xml};
 use crate::update::{REPO, is_newer, tag_from_location, verify};
 
@@ -330,16 +331,6 @@ pub fn uninstall(all: bool, o: Opts) -> Result<(), String> {
         message(done, false);
     }
     Ok(())
-}
-
-/// Phiên bản đang chạy. Bản debug cho phép giả lập bản cũ (`CUA_TEST_VERSION`) để thử cập nhật.
-fn current_version() -> String {
-    if cfg!(debug_assertions)
-        && let Ok(v) = std::env::var("CUA_TEST_VERSION")
-    {
-        return v;
-    }
-    env!("CARGO_PKG_VERSION").to_string()
 }
 
 fn download(path: &str) -> Result<Vec<u8>, String> {
