@@ -49,7 +49,7 @@ curl -fsSL https://raw.githubusercontent.com/truongletann/cuakey/main/scripts/in
 Script tải Universal Binary `cua-macos-universal`, gỡ thuộc tính quarantine rồi chạy `cua install`: cài `~/Applications/CuaKey.app` (ký ad-hoc), tạo symlink CLI `cua` (`~/.local/bin/cua` và `/opt/homebrew/bin/cua` hoặc `/usr/local/bin/cua` nếu ghi được), và đăng ký LaunchAgent tự chạy mỗi lần đăng nhập macOS.
 
 > [!IMPORTANT]
-> **Quyền Accessibility (macOS):** Lần đầu chạy, mở **System Settings → Privacy & Security → Accessibility** và bật công tắc cho **CuaKey** để CuaKey bắt và sửa phím. Khi chưa có quyền, biểu tượng trên Menu Bar hiển thị dấu **`!`** (bấm vào chọn **Mở cài đặt Accessibility…**).
+> **Quyền Accessibility (macOS):** Lần đầu chạy, mở **System Settings → Privacy & Security → Accessibility** và bật công tắc cho **CuaKey** để CuaKey bắt và sửa phím. Khi chưa có quyền, biểu tượng trên Menu Bar hiển thị dấu **`!`** (click trái để mở thẳng cài đặt Accessibility, hoặc click phải / `Ctrl`+click → **Cấp quyền Accessibility…**).
 
 ### Windows 10 / 11
 
@@ -142,8 +142,8 @@ Khi một từ trùng bị đoán ngược ý:
 |---|---|
 | `Ctrl` + `Shift` (Windows) · `Cmd` + `Shift` (macOS) — bấm rồi **nhả** | Chuyển Anh ↔ Việt. Không đụng `Ctrl+Shift+P/F/K…` hay `Cmd+Shift+P/F/K…` của IDE |
 | `Esc` | Lật hai chiều từ collision (`thí ↔ this`, `rust ↔ rút`) hoặc khôi phục phím gốc; nuốt phím Esc khi có lật chữ để không đóng nhầm popup/modal |
-| Click trái icon khay / Menu Bar | Chuyển Anh ↔ Việt |
-| Click phải (hoặc `Ctrl`+click trên macOS) icon khay / Menu Bar | Menu: phiên bản, bật/tắt tiếng Việt, **Mở thư mục cấu hình…**, **Kiểm tra cập nhật…**, **Gỡ cài đặt cua…**, **Thoát cua** (kèm **Mở cài đặt Accessibility…** trên macOS khi chưa cấp quyền) |
+| Click trái icon khay / Menu Bar | Chuyển Anh ↔ Việt (hoặc mở thẳng cài đặt Accessibility khi biểu tượng macOS hiển thị **`!`**) |
+| Click phải (hoặc `Ctrl`+click trên macOS) icon khay / Menu Bar | Menu: phiên bản, bật/tắt tiếng Việt, **Mở thư mục cấu hình…**, **Kiểm tra cập nhật…**, **Gỡ cài đặt cua…**, **Thoát cua** (kèm **Cấp quyền Accessibility…** trên macOS khi chưa cấp quyền) |
 
 Icon <img src="assets/tray-v.svg" width="16"> **V** = tiếng Việt, <img src="assets/tray-e.svg" width="16"> **E** = English (trên macOS hiển thị **`!`** khi chưa cấp quyền Accessibility).
 

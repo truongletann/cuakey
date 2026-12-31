@@ -19,9 +19,9 @@ use super::ffi::{
     NSEventTypeRightMouseUp, NSSize, NSSquareStatusItemLength, Sel, class, class_addMethod,
     kCGBitmapByteOrderDefault, kCGImageAlphaPremultipliedLast, kCGLineCapRound, kCGLineJoinRound,
     msg_send_id_cgimage_size, msg_send_id_f64, msg_send_id_sel_id, msg_send_id0, msg_send_id1,
-    msg_send_usize0, msg_send_void_bool, msg_send_void_isize, msg_send_void_sel, msg_send_void_u64,
-    msg_send_void1, nsstring, objc_allocateClassPair, objc_registerClassPair, objc_release,
-    objc_retain, sel,
+    msg_send_isize_u64, msg_send_usize0, msg_send_void_bool, msg_send_void_isize,
+    msg_send_void_sel, msg_send_void1, nsstring, objc_allocateClassPair, objc_registerClassPair,
+    objc_release, objc_retain, sel,
 };
 
 const ICON_PX: usize = 36;
@@ -158,7 +158,7 @@ impl Tray {
         unsafe {
             msg_send_void1(button, sel(c"setTarget:"), target);
             msg_send_void_sel(button, sel(c"setAction:"), sel(c"onStatusClick:"));
-            msg_send_void_u64(
+            let _ = msg_send_isize_u64(
                 button,
                 sel(c"sendActionOn:"),
                 NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp,
@@ -455,7 +455,12 @@ fn popup_menu() {
         if menu_alloc.is_null() {
             return;
         }
-        let menu = msg_send_id1(menu_alloc, sel(c"initWithTitle:"), nsstring(""));
+        let empty_ns = nsstring("");
+        if empty_ns.is_null() {
+            objc_release(menu_alloc);
+            return;
+        }
+        let menu = msg_send_id1(menu_alloc, sel(c"initWithTitle:"), empty_ns);
         if menu.is_null() {
             return;
         }

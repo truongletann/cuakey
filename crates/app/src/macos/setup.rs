@@ -14,13 +14,13 @@ use crate::common::{current_version, escape_applescript};
 use crate::install::{LAUNCH_AGENT_LABEL, icns_from_png, info_plist, launch_agent_plist};
 use crate::update::{RELEASE_ASSET, REPO, is_newer, tag_from_location, verify};
 
-use super::{ax, ffi, http, tray};
+use super::{ffi, http, tray};
 
 const LOGO_PNG: &[u8] = include_bytes!("../../../../assets/logo.png");
 const ACCESSIBILITY_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 const INSTALLED_MSG: &str = "Đã cài CuaKey vào ~/Applications/CuaKey.app. Biểu tượng V ở Menu Bar; Cmd+Shift để chuyển Anh/Việt. CuaKey sẽ tự chạy mỗi lần đăng nhập macOS.";
-const ACCESSIBILITY_HINT: &str = "Hãy cấp quyền Accessibility cho CuaKey trong System Settings -> Privacy & Security -> Accessibility (bật công tắc CuaKey).";
+const ACCESSIBILITY_HINT: &str = "Nếu cài lần đầu, hãy cấp quyền Accessibility cho CuaKey trong System Settings -> Privacy & Security -> Accessibility (bật công tắc CuaKey).";
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -138,12 +138,21 @@ fn bootout_agent(plist: &Path) {
 
 fn bootstrap_agent(plist: &Path) -> Result<(), String> {
     let domain = gui_domain();
-    let first = Command::new("/bin/launchctl")
-        .args(["bootstrap", &domain])
-        .arg(plist)
-        .output()
-        .map_err(|e| format!("không chạy được launchctl: {e}"))?;
+    let run_bootstrap = || {
+        Command::new("/bin/launchctl")
+            .args(["bootstrap", &domain])
+            .arg(plist)
+            .output()
+            .map_err(|e| format!("không chạy được launchctl: {e}"))
+    };
+    let first = run_bootstrap()?;
     if first.status.success() {
+        return Ok(());
+    }
+    // `launchctl bootout` trước đó có thể giải phóng dịch vụ bất đồng bộ; thử lại một lần sau 200 ms.
+    std::thread::sleep(Duration::from_millis(200));
+    let retry = run_bootstrap()?;
+    if retry.status.success() {
         return Ok(());
     }
     let fallback = Command::new("/bin/launchctl")
@@ -154,7 +163,7 @@ fn bootstrap_agent(plist: &Path) -> Result<(), String> {
     if fallback.status.success() {
         return Ok(());
     }
-    let err1 = String::from_utf8_lossy(&first.stderr).trim().to_string();
+    let err1 = String::from_utf8_lossy(&retry.stderr).trim().to_string();
     let err2 = String::from_utf8_lossy(&fallback.stderr).trim().to_string();
     Err(format!("launchctl thất bại: {err1}; fallback: {err2}"))
 }
@@ -470,13 +479,9 @@ pub fn install(o: Opts) -> Result<(), String> {
     .map_err(|e| format!("không ghi được LaunchAgent plist: {e}"))?;
     bootstrap_agent(&plist_path)?;
 
-    // 6. Kiểm tra quyền Accessibility; nếu chưa có thì nhắc người dùng 1 lần.
-    let trusted = ax::is_trusted(false);
-    if !trusted {
-        let _ = ax::is_trusted(true);
-        println!("{ACCESSIBILITY_HINT}");
-    }
-
+    // 6. Để bản `CuaKey.app` vừa khởi chạy tự kiểm tra và xin quyền Accessibility dưới đúng định
+    //    danh `com.truongletann.cuakey` thay vì gọi từ tiến trình CLI tạm thời.
+    println!("{ACCESSIBILITY_HINT}");
     println!("{INSTALLED_MSG}");
     if o.notify {
         let msg = if !o.parent.is_empty() {
@@ -484,8 +489,6 @@ pub fn install(o: Opts) -> Result<(), String> {
                 "Đã cập nhật CuaKey lên v{}. Nếu macOS nhắc lại quyền Accessibility, hãy tắt rồi bật lại CuaKey trong System Settings -> Privacy & Security -> Accessibility.",
                 env!("CARGO_PKG_VERSION")
             )
-        } else if trusted {
-            INSTALLED_MSG.to_string()
         } else {
             format!("{INSTALLED_MSG} {ACCESSIBILITY_HINT}")
         };

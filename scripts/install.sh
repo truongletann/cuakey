@@ -10,7 +10,10 @@ fi
 
 url="https://github.com/truongletann/cuakey/releases/latest/download/cua-macos-universal"
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT INT TERM
+cleanup() { rm -rf "$tmp"; }
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
 bin="$tmp/cua"
 
 printf 'Đang tải %s ...\n' "$url"

@@ -52,6 +52,7 @@ pub enum Kind {
     Ignore,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Mods {
     pub shift: bool,

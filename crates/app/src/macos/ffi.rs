@@ -676,7 +676,8 @@ pub unsafe fn msg_send_id0(obj: Id, s: Sel) -> Id {
     // SAFETY: `objc_msgSend` được ép đúng chữ ký non-variadic `(Id, Sel) -> Id`; caller bảo đảm
     // `obj` là đối tượng/class Objective-C hợp lệ (hoặc nil) và selector khớp chữ ký.
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel) -> Id = transmute(objc_msgSend as *const ());
+        let f =
+            transmute::<*const (), unsafe extern "C" fn(Id, Sel) -> Id>(objc_msgSend as *const ());
         f(obj, s)
     }
 }
@@ -689,7 +690,9 @@ pub unsafe fn msg_send_id0(obj: Id, s: Sel) -> Id {
 pub unsafe fn msg_send_id1(obj: Id, s: Sel, a1: Id) -> Id {
     // SAFETY: ép `objc_msgSend` sang đúng chữ ký `(Id, Sel, Id) -> Id`; caller bảo đảm receiver/selector.
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel, Id) -> Id = transmute(objc_msgSend as *const ());
+        let f = transmute::<*const (), unsafe extern "C" fn(Id, Sel, Id) -> Id>(
+            objc_msgSend as *const (),
+        );
         f(obj, s, a1)
     }
 }
@@ -702,7 +705,9 @@ pub unsafe fn msg_send_id1(obj: Id, s: Sel, a1: Id) -> Id {
 pub unsafe fn msg_send_id2(obj: Id, s: Sel, a1: Id, a2: Id) -> Id {
     // SAFETY: ép `objc_msgSend` sang đúng chữ ký `(Id, Sel, Id, Id) -> Id`; caller bảo đảm receiver/selector.
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel, Id, Id) -> Id = transmute(objc_msgSend as *const ());
+        let f = transmute::<*const (), unsafe extern "C" fn(Id, Sel, Id, Id) -> Id>(
+            objc_msgSend as *const (),
+        );
         f(obj, s, a1, a2)
     }
 }
@@ -715,8 +720,9 @@ pub unsafe fn msg_send_id2(obj: Id, s: Sel, a1: Id, a2: Id) -> Id {
 pub unsafe fn msg_send_id3(obj: Id, s: Sel, a1: Id, a2: Id, a3: Id) -> Id {
     // SAFETY: ép `objc_msgSend` sang đúng chữ ký `(Id, Sel, Id, Id, Id) -> Id`; caller bảo đảm receiver/selector.
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel, Id, Id, Id) -> Id =
-            transmute(objc_msgSend as *const ());
+        let f = transmute::<*const (), unsafe extern "C" fn(Id, Sel, Id, Id, Id) -> Id>(
+            objc_msgSend as *const (),
+        );
         f(obj, s, a1, a2, a3)
     }
 }
@@ -729,8 +735,9 @@ pub unsafe fn msg_send_id3(obj: Id, s: Sel, a1: Id, a2: Id, a3: Id) -> Id {
 pub unsafe fn msg_send_id_sel_id(obj: Id, s: Sel, a1: Id, a2: Sel, a3: Id) -> Id {
     // SAFETY: ép `objc_msgSend` sang đúng chữ ký `(Id, Sel, Id, Sel, Id) -> Id` (vd. `initWithTitle:action:keyEquivalent:`).
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel, Id, Sel, Id) -> Id =
-            transmute(objc_msgSend as *const ());
+        let f = transmute::<*const (), unsafe extern "C" fn(Id, Sel, Id, Sel, Id) -> Id>(
+            objc_msgSend as *const (),
+        );
         f(obj, s, a1, a2, a3)
     }
 }
@@ -743,7 +750,9 @@ pub unsafe fn msg_send_id_sel_id(obj: Id, s: Sel, a1: Id, a2: Sel, a3: Id) -> Id
 pub unsafe fn msg_send_id_f64(obj: Id, s: Sel, a1: f64) -> Id {
     // SAFETY: ép `objc_msgSend` sang đúng chữ ký `(Id, Sel, f64) -> Id` (vd. `statusItemWithLength:`).
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel, f64) -> Id = transmute(objc_msgSend as *const ());
+        let f = transmute::<*const (), unsafe extern "C" fn(Id, Sel, f64) -> Id>(
+            objc_msgSend as *const (),
+        );
         f(obj, s, a1)
     }
 }
@@ -756,7 +765,9 @@ pub unsafe fn msg_send_id_f64(obj: Id, s: Sel, a1: f64) -> Id {
 pub unsafe fn msg_send_id_size(obj: Id, s: Sel, size: NSSize) -> Id {
     // SAFETY: `NSSize` = `{ f64, f64 }` truyền qua thanh ghi FP trên cả arm64 & x86_64.
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel, NSSize) -> Id = transmute(objc_msgSend as *const ());
+        let f = transmute::<*const (), unsafe extern "C" fn(Id, Sel, NSSize) -> Id>(
+            objc_msgSend as *const (),
+        );
         f(obj, s, size)
     }
 }
@@ -769,8 +780,9 @@ pub unsafe fn msg_send_id_size(obj: Id, s: Sel, size: NSSize) -> Id {
 pub unsafe fn msg_send_id_cgimage_size(obj: Id, s: Sel, img: CGImageRef, size: NSSize) -> Id {
     // SAFETY: ép `objc_msgSend` sang đúng chữ ký `(Id, Sel, CGImageRef, NSSize) -> Id` (`initWithCGImage:size:`).
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel, CGImageRef, NSSize) -> Id =
-            transmute(objc_msgSend as *const ());
+        let f = transmute::<*const (), unsafe extern "C" fn(Id, Sel, CGImageRef, NSSize) -> Id>(
+            objc_msgSend as *const (),
+        );
         f(obj, s, img, size)
     }
 }
@@ -789,8 +801,10 @@ pub unsafe fn msg_send_id_bytes_len_enc(
 ) -> Id {
     // SAFETY: ép `objc_msgSend` sang đúng chữ ký `(Id, Sel, *const c_void, usize, usize) -> Id`.
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel, *const c_void, usize, usize) -> Id =
-            transmute(objc_msgSend as *const ());
+        let f = transmute::<
+            *const (),
+            unsafe extern "C" fn(Id, Sel, *const c_void, usize, usize) -> Id,
+        >(objc_msgSend as *const ());
         f(obj, s, bytes, len, enc)
     }
 }
@@ -803,8 +817,9 @@ pub unsafe fn msg_send_id_bytes_len_enc(
 pub unsafe fn msg_send_cstr0(obj: Id, s: Sel) -> *const c_char {
     // SAFETY: ép `objc_msgSend` sang đúng chữ ký `(Id, Sel) -> *const c_char` (`UTF8String`).
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel) -> *const c_char =
-            transmute(objc_msgSend as *const ());
+        let f = transmute::<*const (), unsafe extern "C" fn(Id, Sel) -> *const c_char>(
+            objc_msgSend as *const (),
+        );
         f(obj, s)
     }
 }
@@ -817,7 +832,7 @@ pub unsafe fn msg_send_cstr0(obj: Id, s: Sel) -> *const c_char {
 pub unsafe fn msg_send_void0(obj: Id, s: Sel) {
     // SAFETY: ép `objc_msgSend` sang đúng chữ ký `(Id, Sel) -> ()`; caller bảo đảm receiver/selector.
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel) = transmute(objc_msgSend as *const ());
+        let f = transmute::<*const (), unsafe extern "C" fn(Id, Sel)>(objc_msgSend as *const ());
         f(obj, s);
     }
 }
@@ -830,7 +845,8 @@ pub unsafe fn msg_send_void0(obj: Id, s: Sel) {
 pub unsafe fn msg_send_void1(obj: Id, s: Sel, a1: Id) {
     // SAFETY: ép `objc_msgSend` sang đúng chữ ký `(Id, Sel, Id) -> ()`; caller bảo đảm receiver/selector.
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel, Id) = transmute(objc_msgSend as *const ());
+        let f =
+            transmute::<*const (), unsafe extern "C" fn(Id, Sel, Id)>(objc_msgSend as *const ());
         f(obj, s, a1);
     }
 }
@@ -843,7 +859,9 @@ pub unsafe fn msg_send_void1(obj: Id, s: Sel, a1: Id) {
 pub unsafe fn msg_send_void2(obj: Id, s: Sel, a1: Id, a2: Id) {
     // SAFETY: ép `objc_msgSend` sang đúng chữ ký `(Id, Sel, Id, Id) -> ()`; caller bảo đảm receiver/selector.
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel, Id, Id) = transmute(objc_msgSend as *const ());
+        let f = transmute::<*const (), unsafe extern "C" fn(Id, Sel, Id, Id)>(
+            objc_msgSend as *const (),
+        );
         f(obj, s, a1, a2);
     }
 }
@@ -856,7 +874,8 @@ pub unsafe fn msg_send_void2(obj: Id, s: Sel, a1: Id, a2: Id) {
 pub unsafe fn msg_send_void_sel(obj: Id, s: Sel, a1: Sel) {
     // SAFETY: ép `objc_msgSend` sang đúng chữ ký `(Id, Sel, Sel) -> ()` (`setAction:`).
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel, Sel) = transmute(objc_msgSend as *const ());
+        let f =
+            transmute::<*const (), unsafe extern "C" fn(Id, Sel, Sel)>(objc_msgSend as *const ());
         f(obj, s, a1);
     }
 }
@@ -869,7 +888,8 @@ pub unsafe fn msg_send_void_sel(obj: Id, s: Sel, a1: Sel) {
 pub unsafe fn msg_send_void_bool(obj: Id, s: Sel, a1: bool) {
     // SAFETY: Objective-C `BOOL` là 1 byte 0/1 trên cả arm64 (`_Bool`) và x86_64 (`signed char`).
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel, u8) = transmute(objc_msgSend as *const ());
+        let f =
+            transmute::<*const (), unsafe extern "C" fn(Id, Sel, u8)>(objc_msgSend as *const ());
         f(obj, s, u8::from(a1));
     }
 }
@@ -882,7 +902,8 @@ pub unsafe fn msg_send_void_bool(obj: Id, s: Sel, a1: bool) {
 pub unsafe fn msg_send_void_isize(obj: Id, s: Sel, a1: isize) {
     // SAFETY: ép `objc_msgSend` sang đúng chữ ký `(Id, Sel, isize) -> ()` (`setState:`, `setTag:`).
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel, isize) = transmute(objc_msgSend as *const ());
+        let f =
+            transmute::<*const (), unsafe extern "C" fn(Id, Sel, isize)>(objc_msgSend as *const ());
         f(obj, s, a1);
     }
 }
@@ -890,12 +911,13 @@ pub unsafe fn msg_send_void_isize(obj: Id, s: Sel, a1: isize) {
 /// Gửi thông điệp Objective-C `(Id, Sel, u64) -> ()`.
 ///
 /// # Safety
-/// `obj` phải là đối tượng Objective-C hợp lệ (hoặc nil) và `s` phải khớp chữ ký (`sendActionOn:`).
+/// `obj` phải là đối tượng Objective-C hợp lệ (hoặc nil) và `s` phải khớp chữ ký.
 #[inline]
 pub unsafe fn msg_send_void_u64(obj: Id, s: Sel, a1: u64) {
-    // SAFETY: ép `objc_msgSend` sang đúng chữ ký `(Id, Sel, u64) -> ()` (`sendActionOn:`).
+    // SAFETY: ép `objc_msgSend` sang đúng chữ ký `(Id, Sel, u64) -> ()`.
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel, u64) = transmute(objc_msgSend as *const ());
+        let f =
+            transmute::<*const (), unsafe extern "C" fn(Id, Sel, u64)>(objc_msgSend as *const ());
         f(obj, s, a1);
     }
 }
@@ -908,7 +930,9 @@ pub unsafe fn msg_send_void_u64(obj: Id, s: Sel, a1: u64) {
 pub unsafe fn msg_send_void_size(obj: Id, s: Sel, size: NSSize) {
     // SAFETY: `NSSize` truyền qua thanh ghi FP trên cả arm64 & x86_64 (`setSize:`).
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel, NSSize) = transmute(objc_msgSend as *const ());
+        let f = transmute::<*const (), unsafe extern "C" fn(Id, Sel, NSSize)>(
+            objc_msgSend as *const (),
+        );
         f(obj, s, size);
     }
 }
@@ -929,8 +953,9 @@ pub unsafe fn msg_send_void_observer(
 ) {
     // SAFETY: ép `objc_msgSend` sang đúng chữ ký `addObserver:selector:name:object:`.
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel, Id, Sel, Id, Id) =
-            transmute(objc_msgSend as *const ());
+        let f = transmute::<*const (), unsafe extern "C" fn(Id, Sel, Id, Sel, Id, Id)>(
+            objc_msgSend as *const (),
+        );
         f(obj, s, observer, selector, name, object);
     }
 }
@@ -943,7 +968,8 @@ pub unsafe fn msg_send_void_observer(
 pub unsafe fn msg_send_bool0(obj: Id, s: Sel) -> bool {
     // SAFETY: đọc `BOOL` dạng `u8` (tránh UB trên x86_64 nếu byte trả về khác 0/1).
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel) -> u8 = transmute(objc_msgSend as *const ());
+        let f =
+            transmute::<*const (), unsafe extern "C" fn(Id, Sel) -> u8>(objc_msgSend as *const ());
         f(obj, s) != 0
     }
 }
@@ -956,7 +982,9 @@ pub unsafe fn msg_send_bool0(obj: Id, s: Sel) -> bool {
 pub unsafe fn msg_send_bool1(obj: Id, s: Sel, a1: Id) -> bool {
     // SAFETY: đọc `BOOL` dạng `u8` để an toàn trên cả arm64 & x86_64.
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel, Id) -> u8 = transmute(objc_msgSend as *const ());
+        let f = transmute::<*const (), unsafe extern "C" fn(Id, Sel, Id) -> u8>(
+            objc_msgSend as *const (),
+        );
         f(obj, s, a1) != 0
     }
 }
@@ -969,7 +997,9 @@ pub unsafe fn msg_send_bool1(obj: Id, s: Sel, a1: Id) -> bool {
 pub unsafe fn msg_send_bool_isize(obj: Id, s: Sel, a1: isize) -> bool {
     // SAFETY: ép `objc_msgSend` sang đúng chữ ký `setActivationPolicy:` -> `BOOL`.
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel, isize) -> u8 = transmute(objc_msgSend as *const ());
+        let f = transmute::<*const (), unsafe extern "C" fn(Id, Sel, isize) -> u8>(
+            objc_msgSend as *const (),
+        );
         f(obj, s, a1) != 0
     }
 }
@@ -982,7 +1012,8 @@ pub unsafe fn msg_send_bool_isize(obj: Id, s: Sel, a1: isize) -> bool {
 pub unsafe fn msg_send_i32_0(obj: Id, s: Sel) -> i32 {
     // SAFETY: ép `objc_msgSend` sang đúng chữ ký `(Id, Sel) -> i32` (`processIdentifier`).
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel) -> i32 = transmute(objc_msgSend as *const ());
+        let f =
+            transmute::<*const (), unsafe extern "C" fn(Id, Sel) -> i32>(objc_msgSend as *const ());
         f(obj, s)
     }
 }
@@ -995,8 +1026,25 @@ pub unsafe fn msg_send_i32_0(obj: Id, s: Sel) -> i32 {
 pub unsafe fn msg_send_isize0(obj: Id, s: Sel) -> isize {
     // SAFETY: ép `objc_msgSend` sang đúng chữ ký `(Id, Sel) -> isize` (`tag`, `state`).
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel) -> isize = transmute(objc_msgSend as *const ());
+        let f = transmute::<*const (), unsafe extern "C" fn(Id, Sel) -> isize>(
+            objc_msgSend as *const (),
+        );
         f(obj, s)
+    }
+}
+
+/// Gửi thông điệp Objective-C `(Id, Sel, u64) -> NSInteger`.
+///
+/// # Safety
+/// `obj` phải là đối tượng Objective-C hợp lệ (hoặc nil) và `s` phải khớp chữ ký (`sendActionOn:`).
+#[inline]
+pub unsafe fn msg_send_isize_u64(obj: Id, s: Sel, a1: u64) -> isize {
+    // SAFETY: ép `objc_msgSend` sang đúng chữ ký `(Id, Sel, u64) -> isize` (`sendActionOn:` trả `NSInteger`).
+    unsafe {
+        let f = transmute::<*const (), unsafe extern "C" fn(Id, Sel, u64) -> isize>(
+            objc_msgSend as *const (),
+        );
+        f(obj, s, a1)
     }
 }
 
@@ -1008,7 +1056,9 @@ pub unsafe fn msg_send_isize0(obj: Id, s: Sel) -> isize {
 pub unsafe fn msg_send_usize0(obj: Id, s: Sel) -> usize {
     // SAFETY: ép `objc_msgSend` sang đúng chữ ký `(Id, Sel) -> usize` (`type`, `modifierFlags`).
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel) -> usize = transmute(objc_msgSend as *const ());
+        let f = transmute::<*const (), unsafe extern "C" fn(Id, Sel) -> usize>(
+            objc_msgSend as *const (),
+        );
         f(obj, s)
     }
 }
@@ -1021,7 +1071,8 @@ pub unsafe fn msg_send_usize0(obj: Id, s: Sel) -> usize {
 pub unsafe fn msg_send_u64_0(obj: Id, s: Sel) -> u64 {
     // SAFETY: ép `objc_msgSend` sang đúng chữ ký `(Id, Sel) -> u64`.
     unsafe {
-        let f: unsafe extern "C" fn(Id, Sel) -> u64 = transmute(objc_msgSend as *const ());
+        let f =
+            transmute::<*const (), unsafe extern "C" fn(Id, Sel) -> u64>(objc_msgSend as *const ());
         f(obj, s)
     }
 }

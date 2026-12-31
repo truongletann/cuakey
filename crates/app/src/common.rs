@@ -61,11 +61,17 @@ pub fn load_saved_apps(dir: &Path) -> HashMap<String, bool> {
         .unwrap_or_default()
 }
 
-/// Lưu lựa chọn Anh/Việt theo app ra `apps.toml` trong `dir`.
+/// Lưu lựa chọn Anh/Việt theo app ra `apps.toml` trong `dir` qua file tạm và đổi tên nguyên tử.
 pub fn save_apps(dir: &Path, apps: &HashMap<String, bool>) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let path = dir.join("apps.toml");
+    let tmp = dir.join("apps.toml.tmp");
     let text = cua_core::Config::write_apps(apps);
-    std::fs::write(dir.join("apps.toml"), text).map_err(|e| e.to_string())
+    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    // Trên Windows rename đè file đang có có thể lỗi nếu file đích tồn tại; xóa rồi đổi tên.
+    #[cfg(windows)]
+    let _ = std::fs::remove_file(&path);
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
 /// Lưu hồ sơ học cá nhân ra `learn.tsv` trong `dir` qua file tạm và đổi tên nguyên tử.

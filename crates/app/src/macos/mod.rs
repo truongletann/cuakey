@@ -83,12 +83,6 @@ pub fn learn_file() -> Result<PathBuf, String> {
     Ok(setup::config_dir()?.join("learn.tsv"))
 }
 
-/// Đường dẫn file lưu chế độ Anh/Việt theo app (`apps.toml`).
-#[allow(dead_code)]
-pub fn apps_file() -> Result<PathBuf, String> {
-    Ok(setup::config_dir()?.join("apps.toml"))
-}
-
 /// Giữ khóa độc quyền non-blocking trên `cua.lock` (hoặc `cua-test.lock` khi `test_mode()`)
 /// và ghi PID hiện tại để `setup::stop_others` dừng bản đang chạy một cách an toàn.
 fn single_instance() -> Result<File, String> {
